@@ -155,12 +155,15 @@ func (w *walker) do(t task) error {
 		return nil
 	}
 	entries, err := readDir(t.dir)
+	if w.ctx.Err() != nil {
+		return nil
+	}
 	if err != nil && o != nil && o.dir == t.dir {
 		o.err = err
 	}
 	if t.search && hasGitFile(entries) {
 		if w.dotGit(filepath.Join(t.dir, ".git"), 0) && w.sizes != nil {
-			o = &owner{dir: t.dir, parent: o}
+			o = &owner{dir: t.dir, parent: o, err: err}
 			o.tasks.Store(1)
 		}
 	}

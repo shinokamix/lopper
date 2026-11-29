@@ -16,7 +16,7 @@ A worktree is safe to delete only when Git tracks it where it sits, it is not lo
 ## Docs
 
 - [Home](${home}): installation, demo, commands and FAQ
-- [What the notes mean](${notes}): each status note lopper reports and the Git command that resolves it
+- [What the notes mean](${notes}): what each note means and how to resolve notes that block removal
 - [scan --json](${scanJson}): each field \`lopper scan --json\` prints, its type and when it is omitted
 
 ## Source

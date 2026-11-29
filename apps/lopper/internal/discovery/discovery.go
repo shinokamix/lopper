@@ -138,8 +138,11 @@ func Scan(ctx context.Context, git gitx.Runner, opts Options, emit func(lopper.W
 			emit(unconfirmedWorktree(c.wt.Path, repo, c.gf.admin, why))
 		}
 	}
-	if opts.Sizes != nil && err == nil && ctx.Err() == nil {
+	if opts.Sizes != nil && ctx.Err() == nil {
 		newWalker(ctx, opts.Sizes, nil, nil).measure(opts.Sizes.unmeasured())
+	}
+	if err == nil {
+		err = ctx.Err()
 	}
 	return err
 }

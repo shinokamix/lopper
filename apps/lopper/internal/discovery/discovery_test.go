@@ -551,3 +551,67 @@ func TestScanMeasuresAWorktreeBeforeItEnds(t *testing.T) {
 		t.Errorf("size of %s while the scan still lists %s: %v, want it measured by the walk", wt, other, waited)
 	}
 }
+
+func TestScanMeasuresOutsideWorktreeWhenLaterRootFails(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	wt := filepath.Join(outside, "wt")
+	linkWorktree(t, repo, wt)
+	write(t, filepath.Join(wt, "a.bin"), strings.Repeat("a", 100))
+
+	sizes := NewSizes()
+	missing := filepath.Join(t.TempDir(), "missing")
+	err := Scan(t.Context(), &fakeGit{lists: map[string][]string{repo: {wt}}}, Options{Roots: []string{root, missing}, Sizes: sizes}, func(lopper.Worktree) {})
+	if err == nil {
+		t.Fatal("Scan returned nil, want error for missing second root")
+	}
+	want := 100 + fileLen(t, filepath.Join(wt, ".git"))
+	if got, serr := sizes.Wait(t.Context(), wt); serr != nil || got != want {
+		t.Errorf("size of %s: %d, %v, want %d", wt, got, serr, want)
+	}
+}
+
+func TestScanReportsCancellationAfterWalk(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	wt := filepath.Join(outside, "wt")
+	linkWorktree(t, repo, wt)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err := Scan(ctx, &fakeGit{lists: map[string][]string{repo: {wt}}}, Options{
+		Roots: []string{root},
+		Sizes: NewSizes(),
+		Met:   func([]string) { cancel() },
+	}, func(lopper.Worktree) {})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Scan = %v, want context.Canceled", err)
+	}
+}
+
+func TestScanDoesNotSizeSubmoduleOrSeparateGitDir(t *testing.T) {
+	root := t.TempDir()
+	super := filepath.Join(root, "super")
+	subGit := filepath.Join(super, ".git", "modules", "sub")
+	gitDir(t, filepath.Join(super, ".git"))
+	gitDir(t, subGit)
+	sub := filepath.Join(super, "sub")
+	write(t, filepath.Join(sub, ".git"), "gitdir: ../.git/modules/sub\n")
+	write(t, filepath.Join(sub, "a.bin"), strings.Repeat("a", 50))
+
+	sepGit := filepath.Join(t.TempDir(), "sep.git")
+	gitDir(t, sepGit)
+	sep := filepath.Join(root, "sep")
+	write(t, filepath.Join(sep, ".git"), "gitdir: "+sepGit+"\n")
+	write(t, filepath.Join(sep, "b.bin"), strings.Repeat("b", 50))
+
+	sizes := NewSizes()
+	scan(t, &fakeGit{}, Options{Roots: []string{root}, Sizes: sizes})
+	for _, dir := range []string{sub, sep} {
+		if got, err := sizes.Wait(t.Context(), dir); !errors.Is(err, errNotMeasured) {
+			t.Errorf("size of %s: %d, %v, want unmeasured", dir, got, err)
+		}
+	}
+}

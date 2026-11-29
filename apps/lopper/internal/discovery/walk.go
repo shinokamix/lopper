@@ -47,21 +47,26 @@ func findRepos(ctx context.Context, opts Options, found func(gitDir string), lin
 			submodules(gitDir, func(sub string) { report(sub, place{}) })
 		}
 	}
-	dotGit := func(path string, typ fs.FileMode) {
+	dotGit := func(path string, typ fs.FileMode) bool {
 		if typ.IsDir() {
 			report(path, place{path, true})
-			return
+			return false
 		}
 		if !typ.IsRegular() {
-			return
+			return false
 		}
 		gf, ok := readGitFile(path)
-		if ok && gf.admin != gf.commonDir {
+		if !ok {
+			return false
+		}
+		isLinked := gf.admin != gf.commonDir
+		if isLinked {
 			linked(physical(opts.Roots, filepath.Dir(path)), gf)
 		}
-		if ok && !gf.repoGone {
+		if !gf.repoGone {
 			report(gf.commonDir, place{path, false})
 		}
+		return isLinked
 	}
 
 	for _, path := range opts.Known {
@@ -84,10 +89,11 @@ func findRepos(ctx context.Context, opts Options, found func(gitDir string), lin
 	w := newWalker(ctx, opts.Sizes, dotGit, report)
 	for _, root := range opts.Roots {
 		root = filepath.Clean(root)
-		if err := checkRoot(root); err != nil {
+		info, err := checkRoot(root)
+		if err != nil {
 			return nil, err
 		}
-		if err := w.search(root); err != nil {
+		if err := w.search(root, info); err != nil {
 			return nil, err
 		}
 	}
@@ -163,15 +169,15 @@ func realPath(path string) string {
 	return filepath.Join(realPath(parent), filepath.Base(path))
 }
 
-func checkRoot(root string) error {
+func checkRoot(root string) (fs.FileInfo, error) {
 	info, err := os.Stat(root)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("%s: no such directory", root)
+		return nil, fmt.Errorf("%s: no such directory", root)
 	case err != nil:
-		return fmt.Errorf("scan %s: %w", root, err)
+		return nil, fmt.Errorf("scan %s: %w", root, err)
 	case !info.IsDir():
-		return fmt.Errorf("%s: not a directory", root)
+		return nil, fmt.Errorf("%s: not a directory", root)
 	}
-	return nil
+	return info, nil
 }

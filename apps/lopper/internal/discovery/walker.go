@@ -18,7 +18,7 @@ type walker struct {
 	sizes    *Sizes
 	visited  *fastwalk.EntryFilter
 	everyDir bool
-	dotGit   func(path string, typ fs.FileMode)
+	dotGit   func(path string, typ fs.FileMode) bool
 	report   func(gitDir string, at place)
 
 	mu      sync.Mutex
@@ -28,7 +28,7 @@ type walker struct {
 	links   []string
 }
 
-func newWalker(ctx context.Context, sizes *Sizes, dotGit func(path string, typ fs.FileMode), report func(gitDir string, at place)) *walker {
+func newWalker(ctx context.Context, sizes *Sizes, dotGit func(path string, typ fs.FileMode) bool, report func(gitDir string, at place)) *walker {
 	w := &walker{
 		ctx:     ctx,
 		sizes:   sizes,
@@ -59,8 +59,8 @@ type owner struct {
 	err    error
 }
 
-func (w *walker) search(root string) error {
-	if w.claim(root) {
+func (w *walker) search(root string, info fs.FileInfo) error {
+	if w.claimInfo(root, info) {
 		err := w.do(task{dir: root, search: true})
 		w.run()
 		if err != nil {
@@ -95,6 +95,10 @@ func (w *walker) claim(dir string) bool {
 	if err != nil {
 		return false
 	}
+	return w.claimInfo(dir, info)
+}
+
+func (w *walker) claimInfo(dir string, info fs.FileInfo) bool {
 	d := fs.FileInfoToDirEntry(info)
 	return !w.visited.Entry(dir, d) && !w.gitEntry(dir, d.Name(), d.Type())
 }
@@ -151,25 +155,27 @@ func (w *walker) do(t task) error {
 		return nil
 	}
 	entries, err := readDir(t.dir)
-	switch {
-	case err != nil && o != nil && o.dir == t.dir:
+	if err != nil && o != nil && o.dir == t.dir {
 		o.err = err
-	case err == nil && t.search && w.sizes != nil && hasGitFile(entries):
-		o = &owner{dir: t.dir, parent: o}
-		o.tasks.Store(1)
+	}
+	if t.search && hasGitFile(entries) {
+		if w.dotGit(filepath.Join(t.dir, ".git"), 0) && w.sizes != nil {
+			o = &owner{dir: t.dir, parent: o}
+			o.tasks.Store(1)
+		}
 	}
 	var (
 		size  int64
 		tasks []task
 	)
 	for _, d := range entries {
+		if w.ctx.Err() != nil {
+			return nil
+		}
 		typ := d.Type()
 		if typ&fs.ModeSymlink == 0 && !typ.IsDir() {
 			if o != nil {
 				size += fileSize(d)
-			}
-			if t.search && d.Name() == ".git" {
-				w.dotGit(filepath.Join(t.dir, ".git"), typ)
 			}
 			continue
 		}

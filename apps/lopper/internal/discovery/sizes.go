@@ -34,6 +34,9 @@ func NewSizes() *Sizes {
 // not followed, once the Scan has measured it. Unreadable entries below
 // path are left out. A gone worktree takes no space. It returns an error if
 // path could not be read, or if the Scan or ctx ended first.
+//
+// Do not call Wait synchronously from Scan's emit callback: Scan finishes
+// listing repositories before it measures worktrees outside its roots.
 func (s *Sizes) Wait(ctx context.Context, path string) (int64, error) {
 	m := s.entry(realPath(path))
 	select {

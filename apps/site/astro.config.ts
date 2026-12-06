@@ -12,6 +12,7 @@ if (!domain && process.env["VERCEL_ENV"] === "production") {
 
 export default defineConfig({
   site: domain ? `https://${domain}` : "http://localhost:4321",
+  trailingSlash: "never",
   // Compression drops the line break that Prettier puts between a word and an
   // inline tag, which glues them together.
   compressHTML: false,

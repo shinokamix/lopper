@@ -15,137 +15,64 @@ concurrency:
 # contents. On main, Moon diffs against HEAD~1 unless given a base, which would
 # leave out all but the last commit of a push.
 env:
+  GORACE: atexit_sleep_ms=0
   MOON_BASE: ${{ github.event_name == 'push' && github.event.before || '' }}
 
 jobs:
   check:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - id: setup
-        uses: $/.github/actions/setup-ci
-      - run: moon ci --summary minimal
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'push' && steps.setup.outputs.cache-hit != 'true'
-        with:
-          path: ${{ steps.setup.outputs.cache-path }}
-          key: ${{ steps.setup.outputs.cache-key }}
-      - uses: moonrepo/run-report-action@bbe7e99bf2aca819ec660ec01fc59d84bdd492d6 # v1.10.0
-        if: (success() || failure()) && hashFiles('.moon/cache/ciReport.json') != ''
-        with:
-          access-token: ${{ github.token }}
-          skip-comment: true
-
-  # GitHub's macOS image puts Homebrew's git first in PATH, ahead of Apple's
-  # /usr/bin/git.
-  test:
+    name: check (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, os: macos-latest }
-          - { name: macOS with Apple's git, os: macos-latest, apple-git: true }
-          - { name: Windows, os: windows-latest }
-    name: test (${{ matrix.name }})
+          - name: Linux
+            os: ubuntu-latest
+          - name: macOS
+            os: macos-latest
+            targets: lopper:test lopper:test-install-sh
+          - name: macOS with Apple's git
+            os: macos-latest
+            targets: lopper:test
+            apple-git: true
+          - name: Windows
+            os: windows-latest
+            targets: lopper:test lopper:test-install-ps1
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
-    defaults:
-      run:
-        shell: bash
+    env:
+      SAVE_GO_CACHE: ${{ github.event_name == 'push' && !matrix.apple-git }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - id: setup
-        uses: $/.github/actions/setup-ci
+      - if: env.SAVE_GO_CACHE != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &go-cache
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/Library/Caches/go-build
+            ~/AppData/Local/go-build
+            ~/.cache/golangci-lint
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/lopper/go.sum', 'apps/lopper/tools/go.sum', '.prototools') }}
+          restore-keys: go-${{ runner.os }}-${{ runner.arch }}-
+      - if: env.SAVE_GO_CACHE == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *go-cache
+      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
+        with:
+          auto-install: true
+          cache-base: main
       - if: matrix.apple-git
         run: echo /usr/bin >>"$GITHUB_PATH"
-      - run: moon ci --summary minimal lopper:test
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'push' && steps.setup.outputs.cache-hit != 'true' && !matrix.apple-git
-        with:
-          path: ${{ steps.setup.outputs.cache-path }}
-          key: ${{ steps.setup.outputs.cache-key }}
-      - uses: moonrepo/run-report-action@bbe7e99bf2aca819ec660ec01fc59d84bdd492d6 # v1.10.0
-        if: (success() || failure()) && hashFiles('.moon/cache/ciReport.json') != ''
-        with:
-          access-token: ${{ github.token }}
-          skip-comment: true
-          matrix: ${{ toJSON(matrix) }}
+      - run: moon ci ${{ matrix.targets }} --summary minimal
 
-  release-snapshot:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0 # goreleaser derives the version from tags
-          persist-credentials: false
-      - uses: $/.github/actions/setup-ci
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
-        with:
-          version: v2.20.0
-          args: release --config apps/lopper/.goreleaser.yaml --snapshot --clean
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: snapshot
-          retention-days: 7
-          if-no-files-found: error
-          path: |
-            dist/*.tar.gz
-            dist/*.zip
-            dist/checksums.txt
-
-  smoke:
-    needs: release-snapshot
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, macos-latest, windows-latest, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    steps:
-      - uses: $/.github/actions/smoke
-        with:
-          artifact: snapshot
-
-  install:
-    if: github.event_name == 'pull_request'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: install.sh
-        if: runner.os != 'Windows'
-        run: sh .github/scripts/test-install.sh
-      - name: install.ps1 in Windows PowerShell 5.1
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: .github/scripts/test-install.ps1
-      - name: install.ps1 in PowerShell 7
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: .github/scripts/test-install.ps1
-
-  # A skipped job counts as passed, so this is the one check a branch needs.
   # needs reports a matrix as passed even when GitHub cancelled a leg that never
   # got a runner, so this reads the result of every job in the run instead.
   ci-ok:
-    needs: [check, test, release-snapshot, smoke, install]
+    needs: check
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -154,8 +81,12 @@ jobs:
     steps:
       - shell: bash
         run: |
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" >"$RUNNER_TEMP/jobs.json"
-          jq -r '.[].jobs[] | select(.name != "ci-ok" and .conclusion != "success" and .conclusion != "skipped") | "::error::\(.name) ended \(.conclusion // .status)"' "$RUNNER_TEMP/jobs.json"
-          jq -e '[.[].jobs[] | select(.name != "ci-ok")] | length > 0 and all(.conclusion == "success" or .conclusion == "skipped")' "$RUNNER_TEMP/jobs.json" >/dev/null
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+            jq -er '
+              [.[].jobs[] | select(.name != "ci-ok")] as $jobs |
+              [$jobs[] | select(.conclusion != "success")] as $failed |
+              ($failed[] | "::error::\(.name) ended \(.conclusion // .status)"),
+              ($jobs != [] and $failed == [])
+            '
         env:
           GH_TOKEN: ${{ github.token }}

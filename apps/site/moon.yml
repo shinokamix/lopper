@@ -23,7 +23,6 @@ fileGroups:
     - /.moon/toolchains.yml
     - /.moon/workspace.yml
     - /.github/workflows/ci.yml
-    - /.github/actions/**/*
 
 env:
   ASTRO_TELEMETRY_DISABLED: '1'

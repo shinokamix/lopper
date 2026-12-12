@@ -59,33 +59,41 @@ type Engine interface {
 	Remove(ctx context.Context, wt lopper.Worktree, force bool) error
 }
 
+func newApp(aliases []alias) *app {
+	return &app{
+		now:   time.Now,
+		store: newStore(),
+		keys:  defaultKeys(),
+		theme: newTheme(true),
+		help:  help.New(),
+		spin:  spinner.New(spinner.WithSpinner(spinner.Dot)),
+		list:  newList(aliases),
+	}
+}
+
 // Run offers any newer release, then scans and shows the results.
 func Run(ctx context.Context, eng Engine, opts engine.Options, updates Updates) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	a := &app{
-		ctx:     ctx,
-		scan:    func(ctx context.Context) <-chan engine.Event { return eng.Scan(ctx, opts) },
-		remove:  eng.Remove,
-		now:     time.Now,
-		updates: updates,
-		store:   newStore(),
-		keys:    defaultKeys(),
-		theme:   newTheme(true),
-		help:    help.New(),
-		spin:    spinner.New(spinner.WithSpinner(spinner.Dot)),
-		list:    newList(pathAliases()),
-	}
-	if updates.Latest != "" {
-		a.offer = &offer{tag: updates.Latest}
-	} else {
-		a.startScan(ctx)
-	}
+	a := newApp(pathAliases())
+	a.ctx = ctx
+	a.scan = func(ctx context.Context) <-chan engine.Event { return eng.Scan(ctx, opts) }
+	a.remove = eng.Remove
+	a.start(updates)
 	if err := a.run(cancel); err != nil || !a.restart {
 		return err
 	}
 	return updates.Restart()
+}
+
+func (a *app) start(updates Updates) {
+	a.updates = updates
+	if updates.Latest != "" {
+		a.offer = &offer{tag: updates.Latest}
+	} else {
+		a.startScan(a.ctx)
+	}
 }
 
 func (a *app) run(cancel context.CancelFunc, opts ...tea.ProgramOption) error {

@@ -15,27 +15,29 @@ try {
 		$env:Path = $fresh
 		$script | Invoke-Expression
 		$version = & "$dir\lopper.exe" --version
-		if ($version -notlike '* 0.1.0-rc.1 *') { throw "LOPPER_VERSION=0.1.0-rc.1 installed $version" }
+		if ($LASTEXITCODE -or $version -notlike '* 0.1.0-rc.1 *') { throw "LOPPER_VERSION=0.1.0-rc.1 installed $version" }
 		$env:LOPPER_VERSION = $null
+		$latest = curl.exe -fsSI -o NUL -w '%{redirect_url}' https://github.com/shinokamix/lopper/releases/latest
+		if ($LASTEXITCODE -or $latest -notmatch '/tag/v([^/]+)$') { throw "cannot resolve latest release: $latest" }
+		$expected = $Matches[1]
 
 		foreach ($i in 1..2) {
-			# Start-Process would read the [ ] in its path as wildcards.
-			$start = New-Object Diagnostics.ProcessStartInfo "$dir\lopper.exe", 'scan C:\'
+			[IO.File]::Copy($env:ComSpec, "$dir\lopper.exe", $true)
+			$start = New-Object Diagnostics.ProcessStartInfo "$dir\lopper.exe", '/d /q'
 			$start.UseShellExecute = $false
 			$start.CreateNoWindow = $true
+			$start.RedirectStandardInput = $true
 			$running += [Diagnostics.Process]::Start($start)
-			Start-Sleep -Seconds 1
-			if ($running[-1].HasExited) { throw 'lopper.exe exited before the next install could replace it' }
 			$env:Path = $fresh
 			$warnings = $script | Invoke-Expression 3>&1
+			if ($running.HasExited -contains $true) { throw 'a running executable exited during replacement' }
+			$version = & "$dir\lopper.exe" --version
+			if ($LASTEXITCODE -or $version -notlike "* $expected *") { throw "expected latest release $expected, got $version" }
 		}
 	} finally {
 		Pop-Location
 	}
 
-	$version = & "$dir\lopper.exe" --version
-	if ($LASTEXITCODE) { throw "installed lopper.exe exited with $LASTEXITCODE" }
-	if ($version -like '*rc.1*') { throw "the latest release did not replace $version" }
 	if ("$warnings" -notlike "*$other\lopper.cmd comes first in your PATH*") {
 		throw "no warning about $other\lopper.cmd, got: $warnings"
 	}
@@ -47,5 +49,8 @@ try {
 	$left = Get-ChildItem -LiteralPath $dir -Force | Where-Object { $_.Name -notlike '.lopper-*.old' }
 	if ("$($left.Name)" -ne 'lopper.exe') { throw "$dir holds more than lopper.exe and renamed ones: $($left.Name)" }
 } finally {
-	$running | Stop-Process -ErrorAction SilentlyContinue
+	foreach ($process in $running) {
+		$process.StandardInput.Close()
+		$process.Dispose()
+	}
 }

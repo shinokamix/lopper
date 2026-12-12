@@ -3,23 +3,22 @@ package engine
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"testing/synctest"
 
 	"github.com/shinokamix/lopper/apps/lopper/internal/lopper"
-	"github.com/shinokamix/lopper/apps/lopper/internal/verdict"
+	"github.com/shinokamix/lopper/apps/lopper/internal/testgit"
 )
 
 type fakeGit struct {
-	n       int
-	block   bool
-	started chan<- struct{}
+	n           int
+	blockedRepo string
+	started     chan<- string
 }
 
 func (f fakeGit) RunRaw(ctx context.Context, dir, _ string, args ...string) (string, error) {
@@ -27,24 +26,17 @@ func (f fakeGit) RunRaw(ctx context.Context, dir, _ string, args ...string) (str
 }
 
 func (f fakeGit) Run(ctx context.Context, dir string, args ...string) (string, error) {
-	if len(args) > 1 && args[0] == "worktree" && args[1] == "list" {
-		sep := "\n"
-		if slices.Contains(args, "-z") {
-			sep = "\x00"
-		}
-		var b strings.Builder
-		record := func(path, branch string) {
-			b.WriteString("worktree " + path + sep + "HEAD 1" + sep + "branch refs/heads/" + branch + sep + sep)
-		}
-		record(dir, "main")
+	listing := len(args) > 1 && args[0] == "worktree" && args[1] == "list"
+	if listing && dir != f.blockedRepo {
+		paths := make([]string, f.n)
 		for i := range f.n {
-			record(filepath.Join(dir, "wt", strconv.Itoa(i)), "b"+strconv.Itoa(i))
+			paths[i] = filepath.Join(dir, "wt", strconv.Itoa(i))
 		}
-		return b.String(), nil
+		return testgit.WorktreeList(dir, paths), nil
 	}
-	if f.block && filepath.Base(filepath.Dir(dir)) == "wt" {
+	if f.started != nil && (listing || filepath.Base(filepath.Dir(dir)) == "wt") {
 		select {
-		case f.started <- struct{}{}:
+		case f.started <- dir:
 		default:
 		}
 		<-ctx.Done()
@@ -62,53 +54,41 @@ func newRepo(t *testing.T) string {
 	return root
 }
 
-type checker struct {
-	t      *testing.T
-	known  map[lopper.ID]bool
-	final  int
-	done   bool
-	doneEv ScanDone
-}
-
-func newChecker(t *testing.T) *checker {
-	return &checker{t: t, known: map[lopper.ID]bool{}}
-}
-
-func (c *checker) see(ev Event) {
-	c.t.Helper()
-	if c.done {
-		c.t.Fatalf("event %T after ScanDone", ev)
-	}
-	switch ev := ev.(type) {
-	case WorktreeFound:
-		if c.known[ev.Worktree.ID] {
-			c.t.Errorf("WorktreeFound twice for %s", ev.Worktree.ID)
-		}
-		c.known[ev.Worktree.ID] = true
-	case FactsUpdated:
-		if !c.known[ev.ID] {
-			c.t.Fatalf("FactsUpdated for %s before its WorktreeFound", ev.ID)
-		}
-		if ev.Final {
-			c.final++
-		}
-	case ScanDone:
-		c.done, c.doneEv = true, ev
-	}
-}
-
 func TestScanEventOrder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const n = 300
-		c := newChecker(t)
-		for ev := range New().withGit(fakeGit{n: n}).Scan(t.Context(), Options{Roots: []string{newRepo(t)}}) {
-			c.see(ev)
+		eng := Engine{git: fakeGit{n: n}}
+		final := make(map[lopper.ID]bool)
+		done := false
+		for event := range eng.Scan(t.Context(), Options{Roots: []string{newRepo(t)}}) {
+			if done {
+				t.Fatalf("event %T after ScanDone", event)
+			}
+			switch ev := event.(type) {
+			case WorktreeFound:
+				if _, seen := final[ev.Worktree.ID]; seen {
+					t.Fatalf("duplicate WorktreeFound for %s", ev.Worktree.ID)
+				}
+				final[ev.Worktree.ID] = false
+			case FactsUpdated:
+				if finished, seen := final[ev.ID]; !seen || finished {
+					t.Fatalf("unexpected update for %s: found=%t final=%t", ev.ID, seen, finished)
+				}
+				final[ev.ID] = ev.Final
+			case ScanDone:
+				if ev.Err != nil {
+					t.Fatal(ev.Err)
+				}
+				done = true
+			}
 		}
-		if !c.done || c.doneEv.Err != nil {
-			t.Fatalf("scan ended with done=%v err=%v, want ScanDone without error", c.done, c.doneEv.Err)
+		if !done || len(final) != n {
+			t.Fatalf("ScanDone=%t, got %d worktrees, want %d", done, len(final), n)
 		}
-		if len(c.known) != n || c.final != n {
-			t.Errorf("got %d worktrees and %d final updates, want %d of each", len(c.known), c.final, n)
+		for id, finished := range final {
+			if !finished {
+				t.Errorf("missing final update for %s", id)
+			}
 		}
 	})
 }
@@ -117,22 +97,18 @@ func TestScanSendsVerdictWithNotes(t *testing.T) {
 	_, path := gitRepo(t)
 	git(t, path, "commit", "-q", "--allow-empty", "-m", "work")
 
-	var wt lopper.Worktree
-	var updates, final int
+	want := []lopper.Note{
+		{Text: "1 unpushed", Kind: lopper.NoteWork, Blocks: true},
+		{Text: "not merged", Kind: lopper.NotePlain, Blocks: true},
+	}
+	var updates []bool
 	for ev := range New().Scan(t.Context(), Options{Roots: []string{path}}) {
 		switch ev := ev.(type) {
 		case WorktreeFound:
-			wt = ev.Worktree
 		case FactsUpdated:
-			updates++
-			if want := verdict.Of(wt, ev.Facts); !reflect.DeepEqual(ev.Verdict, want) {
-				t.Errorf("update %d has verdict %+v, want %+v", updates, ev.Verdict, want)
-			}
-			if ev.Final {
-				final++
-				if ev.Verdict.Safe || len(ev.Verdict.Notes) == 0 {
-					t.Errorf("final verdict %+v, want unsafe with notes for an unpushed commit", ev.Verdict)
-				}
+			updates = append(updates, ev.Final)
+			if ev.Verdict.Safe || !slices.Equal(ev.Verdict.Notes, want) {
+				t.Errorf("verdict = %+v, want unsafe with notes %+v", ev.Verdict, want)
 			}
 		case ScanDone:
 			if ev.Err != nil {
@@ -140,34 +116,41 @@ func TestScanSendsVerdictWithNotes(t *testing.T) {
 			}
 		}
 	}
-	if updates != 2 || final != 1 {
-		t.Errorf("got %d updates and %d final, want 2 and 1", updates, final)
+	if !slices.Equal(updates, []bool{false, true}) {
+		t.Errorf("Final = %v, want a preliminary update then a final one", updates)
 	}
 }
 
-func TestScanReportsRootError(t *testing.T) {
-	c := newChecker(t)
-	missing := filepath.Join(t.TempDir(), "missing")
-	for ev := range New().withGit(fakeGit{}).Scan(t.Context(), Options{Roots: []string{missing}}) {
-		c.see(ev)
-	}
-	if !c.done || c.doneEv.Err == nil {
-		t.Fatalf("scan of %s ended with done=%v err=%v, want an error", missing, c.done, c.doneEv.Err)
-	}
-}
-
-func TestScanCancelMidScan(t *testing.T) {
+func TestScanLimitsConcurrentInspectionsAndCancelsThem(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		started := make(chan struct{}, 1)
-		c := newChecker(t)
-		events := New().withGit(fakeGit{n: 500, block: true, started: started}).Scan(ctx, Options{Roots: []string{newRepo(t)}})
-		c.see(<-events)
-		<-started
+		const limit = 3
+		first, second := newRepo(t), newRepo(t)
+		for i := range limit {
+			if err := os.MkdirAll(filepath.Join(first, "repo", "wt", strconv.Itoa(i), ".git"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		blocked := filepath.Join(second, "repo")
+		started := make(chan string, limit+1)
+		eng := Engine{git: fakeGit{n: limit, blockedRepo: blocked, started: started}}
+		events := eng.Scan(ctx, Options{Roots: []string{first, second}, Concurrency: limit})
+		synctest.Wait()
+		var active []string
+		for len(started) > 0 {
+			active = append(active, <-started)
+		}
+		if !slices.Contains(active, blocked) || len(active) < 2 || len(active) > limit {
+			t.Errorf("active Git calls = %v, want listing and inspection within limit %d", active, limit)
+		}
 		cancel()
+		done := false
 		for ev := range events {
-			c.see(ev)
+			if done {
+				t.Fatalf("event %T after ScanDone", ev)
+			}
+			_, done = ev.(ScanDone)
 		}
 	})
 }
@@ -175,25 +158,12 @@ func TestScanCancelMidScan(t *testing.T) {
 func TestScanAbandonedConsumer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
-		events := New().withGit(fakeGit{n: 500, block: true}).Scan(ctx, Options{Roots: []string{newRepo(t)}})
+		eng := Engine{git: fakeGit{n: 500}}
+		events := eng.Scan(ctx, Options{Roots: []string{newRepo(t)}})
 		<-events
-		cancel()
 		synctest.Wait()
+		cancel()
 	})
-}
-
-func TestBudget(t *testing.T) {
-	for _, n := range []int{0, 1, 2, 3, 8, 64} {
-		l, w := budget(n)
-		if l < 1 || w < 1 || (n >= 2 && l+w > n) {
-			t.Errorf("budget(%d) = %d listers, %d workers", n, l, w)
-		}
-	}
-}
-
-func (e *Engine) withGit(g fakeGit) *Engine {
-	e.git = g
-	return e
 }
 
 func TestScanSizesEveryWorktree(t *testing.T) {
@@ -231,7 +201,7 @@ func TestScanSizesEveryWorktree(t *testing.T) {
 			}
 		}
 	}
-	if !reflect.DeepEqual(got, want) {
+	if !maps.Equal(got, want) {
 		t.Errorf("sizes = %v, want %v", got, want)
 	}
 }

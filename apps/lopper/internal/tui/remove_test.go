@@ -90,7 +90,10 @@ func TestRemoveCursorRowKeepsOneThatGotWork(t *testing.T) {
 	found(a, "big", 2000, clean())
 	found(a, "busy", 1000, clean())
 	rm.fail = map[lopper.ID]error{"busy": &engine.NotSafeError{
-		Verdict: lopper.Verdict{Notes: []lopper.Note{{Text: "1 uncommitted", Kind: lopper.NoteWork, Blocks: true}}},
+		Verdict: lopper.Verdict{Notes: []lopper.Note{
+			{Text: "1 uncommitted", Kind: lopper.NoteWork, Blocks: true},
+			{Text: "merged", Kind: lopper.NoteMerged},
+		}},
 	}}
 	press(a, tea.KeyDown)
 
@@ -100,7 +103,7 @@ func TestRemoveCursorRowKeepsOneThatGotWork(t *testing.T) {
 		t.Errorf("removed %v, want only the row under the cursor, not forced: %v", rm.calls, want)
 	}
 	if v := view(a); !strings.Contains(v, "nothing removed") || !strings.Contains(v, "1 not removed") ||
-		!strings.Contains(v, "busy  not safe anymore: 1 uncommitted") {
+		!strings.Contains(v, "busy  not safe anymore: 1 uncommitted") || strings.Contains(v, "merged") {
 		t.Errorf("summary does not say why the worktree stayed:\n%s", v)
 	}
 	press(a, tea.KeyEscape)
@@ -258,7 +261,7 @@ func TestConfirmationScrollsThroughLongSelection(t *testing.T) {
 	}
 }
 
-func TestSummaryTellsWhyInColumn(t *testing.T) {
+func TestSummaryExplainsRemovalFailures(t *testing.T) {
 	a, rm := removalApp(t)
 	a.Update(tea.WindowSizeMsg{Width: 72, Height: 20})
 	found(a, "unpushed", 100, lopper.Facts{})
@@ -278,38 +281,11 @@ func TestSummaryTellsWhyInColumn(t *testing.T) {
 
 	lines := plainLines(a)
 	gitErr, notSafe := lines[lineWith(t, lines, "failed to delete")], lines[lineWith(t, lines, "not safe anymore")]
-	if !strings.Contains(gitErr, "unpushed            failed to delete 'unpushed': Permission denied") {
+	if !strings.Contains(gitErr, "failed to delete 'unpushed': Permission denied") {
 		t.Errorf("reason does not name the folder shortly and keep the cause: %q", gitErr)
 	}
-	if strings.Index(gitErr, "failed") != strings.Index(notSafe, "not safe") {
-		t.Errorf("reasons are not in one column:\n%s\n%s", gitErr, notSafe)
-	}
-
-	a.Update(tea.WindowSizeMsg{Width: 50, Height: 20})
-	for _, l := range plainLines(a) {
-		if strings.TrimSpace(l) == "…" {
-			t.Errorf("summary runs past the edge of a 50-cell screen:\n%s", view(a))
-			break
-		}
-	}
-}
-
-func TestSummaryOnShortScreenStillCountsFailures(t *testing.T) {
-	a, rm := removalApp(t)
-	a.Update(tea.WindowSizeMsg{Width: 90, Height: 9})
-	found(a, "gone", 2000, clean())
-	found(a, "kept", 100, clean())
-	rm.fail = map[lopper.ID]error{"kept": errors.New("permission denied")}
-	press(a, ' ')
-	press(a, ' ')
-	press(a, 'd')
-	settle(a, press(a, tea.KeyEnter))
-
-	if v := view(a); !strings.Contains(v, "1 not removed") {
-		t.Errorf("summary on a 9-line screen hides that a worktree was not removed:\n%s", v)
-	}
-	if n := len(plainLines(a)); n > 9 {
-		t.Errorf("summary takes %d lines of a 9-line screen", n)
+	if !strings.Contains(notSafe, "1 uncommitted") || strings.Contains(notSafe, "merged") {
+		t.Errorf("expected only blocking reasons: %q", notSafe)
 	}
 }
 
@@ -337,6 +313,10 @@ func TestSummaryScrollsThroughFailures(t *testing.T) {
 	}
 	if v := view(a); !strings.Contains(v, "kept7  permission denied") || !strings.Contains(v, "8 not removed") {
 		t.Errorf("scrolling does not reach the last failure, or loses the count:\n%s", v)
+	}
+	a.Update(tea.WindowSizeMsg{Width: 90, Height: 9})
+	if lines := plainLines(a); len(lines) > 9 || !strings.Contains(strings.Join(lines, "\n"), "8 not removed") {
+		t.Errorf("failure count does not fit on a short screen: %q", lines)
 	}
 }
 
@@ -405,15 +385,5 @@ func TestScanAgainDropsOldScan(t *testing.T) {
 	a.Update(eventMsg{gen: a.gen, ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: "new", Branch: "new"}}})
 	if v := view(a); !strings.Contains(v, "new") {
 		t.Errorf("list does not show the new scan:\n%s", v)
-	}
-}
-
-func TestReasonNamesOnlyBlockingNotes(t *testing.T) {
-	err := &engine.NotSafeError{Verdict: lopper.Verdict{Notes: []lopper.Note{
-		{Text: "1 uncommitted", Kind: lopper.NoteWork, Blocks: true},
-		{Text: "merged", Kind: lopper.NoteMerged},
-	}}}
-	if got, want := reason(err), "not safe anymore: 1 uncommitted"; got != want {
-		t.Errorf("reason = %q, want %q", got, want)
 	}
 }

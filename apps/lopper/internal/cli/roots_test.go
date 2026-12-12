@@ -10,8 +10,12 @@ import (
 
 func TestDefaultRoots(t *testing.T) {
 	home := t.TempDir()
+	temp := realDir(t, t.TempDir())
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	t.Setenv("TMPDIR", temp)
+	t.Setenv("TMP", temp)
+	t.Setenv("TEMP", temp)
 
 	roots, err := defaultRoots()
 	if err != nil {
@@ -20,6 +24,12 @@ func TestDefaultRoots(t *testing.T) {
 	if len(roots) == 0 || roots[0] != home {
 		t.Errorf("roots = %v, want %s first", roots, home)
 	}
+	if !slices.ContainsFunc(roots, func(root string) bool {
+		rel, err := filepath.Rel(root, temp)
+		return err == nil && filepath.IsLocal(rel)
+	}) {
+		t.Errorf("roots %v do not cover %s", roots, temp)
+	}
 }
 
 func TestDefaultRootsWithoutHome(t *testing.T) {
@@ -27,16 +37,6 @@ func TestDefaultRootsWithoutHome(t *testing.T) {
 	t.Setenv("USERPROFILE", "")
 	if _, err := defaultRoots(); err == nil {
 		t.Error("defaultRoots() succeeded without a home directory")
-	}
-}
-
-func TestTempDirs(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "tmp")
-	t.Setenv("TMPDIR", dir)
-	t.Setenv("TMP", dir)
-	t.Setenv("TEMP", dir)
-	if got := tempDirs(); !slices.Contains(got, dir) {
-		t.Errorf("tempDirs() = %v, want it to contain %s", got, dir)
 	}
 }
 
@@ -62,11 +62,12 @@ func TestTempRoots(t *testing.T) {
 	// Symlinks need a privilege on Windows.
 	linked := os.Symlink(out, link) == nil
 
-	cases := []struct {
+	type testCase struct {
 		name  string
 		temps []string
 		want  []string
-	}{
+	}
+	cases := []testCase{
 		{"outside home", []string{out}, []string{home, out}},
 		{"unset or missing", []string{"", filepath.Join(out, "missing")}, []string{home}},
 		{"reached from home", []string{inHome, appTemp}, []string{home}},
@@ -74,18 +75,10 @@ func TestTempRoots(t *testing.T) {
 		{"outer first", []string{out, nested}, []string{home, out}},
 	}
 	if unreadable {
-		cases = append(cases, struct {
-			name  string
-			temps []string
-			want  []string
-		}{"unreadable", []string{locked}, []string{home}})
+		cases = append(cases, testCase{"unreadable", []string{locked}, []string{home}})
 	}
 	if linked {
-		cases = append(cases, struct {
-			name  string
-			temps []string
-			want  []string
-		}{"one directory by two paths", []string{link, out}, []string{home, out}})
+		cases = append(cases, testCase{"one directory by two paths", []string{link, out}, []string{home, out}})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

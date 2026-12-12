@@ -9,6 +9,8 @@ exec lopper scan --json $WORK
 stdout '"safe": false'
 ! stdout '"safe": true'
 stdout '"could not read status: '
+stdout '"could not check index flags: '
+! stdout '"unchecked_files"'
 stdout '"merged": "ancestor"'
 ! stdout '"dirty"'
 

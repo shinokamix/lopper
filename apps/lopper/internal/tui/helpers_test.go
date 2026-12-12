@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -18,7 +17,9 @@ import (
 var testNow = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 
 func testApp() *app {
-	return &app{now: func() time.Time { return testNow }, store: newStore(), keys: defaultKeys(), theme: newTheme(true), help: help.New(), spin: spinner.New(), list: newList([]alias{{"/home/me", "~"}})}
+	app := newApp([]alias{{"/home/me", "~"}})
+	app.now = func() time.Time { return testNow }
+	return app
 }
 
 func press(a *app, code rune) tea.Cmd {
@@ -42,10 +43,10 @@ func settle(a *app, cmd tea.Cmd) {
 	}
 }
 
-func view(a *app) string { return strings.Join(plainLines(a), "\n") }
+func view(a *app) string { return ansi.Strip(a.View().Content) }
 
 func plainLines(a *app) []string {
-	return strings.Split(ansi.Strip(a.View().Content), "\n")
+	return strings.Split(view(a), "\n")
 }
 
 func lineWith(t *testing.T, lines []string, s string) int {

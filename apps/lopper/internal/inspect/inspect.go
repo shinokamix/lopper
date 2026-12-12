@@ -121,15 +121,17 @@ func commitDate(unix string) (time.Time, error) {
 	return date, nil
 }
 
-// uncheckedFiles counts files whose index flags hide edits. Assume-unchanged
-// always hides them. Skip-worktree hides them when the path exists, since
-// missing paths are normal in a sparse checkout. Without --sparse, git lists
-// each file of a sparse index with its own flags.
 func (in Inspector) uncheckedFiles(ctx context.Context, dir string) (int, error) {
 	out, err := in.Git.Run(ctx, dir, "ls-files", "--cached", "-v", "-z")
 	if err != nil {
 		return 0, err
 	}
+	return countUnchecked(ctx, dir, out)
+}
+
+// Assume-unchanged always hides edits. Skip-worktree hides them when the
+// path exists, since missing paths are normal in a sparse checkout.
+func countUnchecked(ctx context.Context, dir, out string) (int, error) {
 	unchecked := make(map[string]bool)
 	for out != "" {
 		if err := ctx.Err(); err != nil {

@@ -1,8 +1,5 @@
 exec git init -q repo
 cp original.txt repo/tracked.txt
-mkdir repo/included repo/excluded
-cp original.txt repo/included/file.txt
-cp original.txt repo/excluded/file.txt
 exec git -C repo add .
 exec git -C repo commit -q -m init
 

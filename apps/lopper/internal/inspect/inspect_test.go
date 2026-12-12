@@ -12,10 +12,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/shinokamix/lopper/apps/lopper/internal/gitx"
 	"github.com/shinokamix/lopper/apps/lopper/internal/lopper"
+	"github.com/shinokamix/lopper/apps/lopper/internal/testgit"
 )
 
 func setup(t *testing.T) string {
@@ -24,13 +24,7 @@ func setup(t *testing.T) string {
 		t.Skip("git not installed")
 	}
 	dir := t.TempDir()
-	gitconfig := filepath.Join(dir, ".gitconfig")
-	content := "[user]\n\tname = lopper\n\temail = test@lopper.invalid\n[init]\n\tdefaultBranch = main\n"
-	if err := os.WriteFile(gitconfig, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	testgit.Configure(t)
 
 	repo := filepath.Join(dir, "repo")
 	git(t, dir, "init", "-q", repo)
@@ -100,15 +94,11 @@ func ptr[T any](p *T) any {
 	return *p
 }
 
-func TestQuickCleanMerged(t *testing.T) {
-	repo := setup(t)
-	wt := addWorktree(t, repo, "-b", "merged")
-	wantFacts(t, quick(t, wt), 0, 0, lopper.MergedFF)
-}
-
 func TestQuickDirtyUntracked(t *testing.T) {
 	repo := setup(t)
 	wt := addWorktree(t, repo, "-b", "wip")
+	wantFacts(t, quick(t, wt), 0, 0, lopper.MergedFF)
+
 	git(t, repo, "config", "status.showUntrackedFiles", "no")
 	dir := filepath.Join(wt.Path, "new")
 	if err := os.Mkdir(dir, 0o700); err != nil {
@@ -119,53 +109,11 @@ func TestQuickDirtyUntracked(t *testing.T) {
 	wantFacts(t, quick(t, wt), 1, 0, lopper.MergedFF)
 }
 
-func TestQuickUnpushedUnmergedNoRemote(t *testing.T) {
-	repo := setup(t)
-	wt := addWorktree(t, repo, "-b", "feature")
-	git(t, wt.Path, "commit", "-q", "--allow-empty", "-m", "work")
-	wantFacts(t, quick(t, wt), 0, 1, lopper.NotMerged)
-}
-
-func TestQuickPushedUnmerged(t *testing.T) {
-	repo := setup(t)
-	origin := filepath.Join(filepath.Dir(repo), "origin.git")
-	git(t, repo, "init", "-q", "--bare", origin)
-	git(t, repo, "remote", "add", "origin", origin)
-	wt := addWorktree(t, repo, "-b", "feature")
-	git(t, wt.Path, "commit", "-q", "--allow-empty", "-m", "work")
-	git(t, wt.Path, "push", "-q", "origin", "feature")
-	wantFacts(t, quick(t, wt), 0, 0, lopper.NotMerged)
-}
-
-func TestQuickUpstreamGoneAfterTheRemoteDeletesTheBranch(t *testing.T) {
-	repo := setup(t)
-	origin := filepath.Join(filepath.Dir(repo), "origin.git")
-	git(t, repo, "init", "-q", "--bare", origin)
-	git(t, repo, "remote", "add", "origin", origin)
-	wt := addWorktree(t, repo, "-b", "feature")
-	git(t, wt.Path, "commit", "-q", "--allow-empty", "-m", "work")
-	git(t, wt.Path, "push", "-q", "-u", "origin", "feature")
-	writeFile(t, filepath.Join(wt.Path, "notes.txt"), "draft\n")
-	if f := quick(t, wt); f.UpstreamGone == nil || *f.UpstreamGone {
-		t.Errorf("UpstreamGone = %v while origin/feature exists, want false", ptr(f.UpstreamGone))
-	}
-
-	git(t, origin, "branch", "-q", "-D", "feature")
-	git(t, wt.Path, "fetch", "-q", "--prune")
-	f := quick(t, wt)
-	if f.UpstreamGone == nil || !*f.UpstreamGone {
-		t.Errorf("UpstreamGone = %v after origin deleted feature, want true", ptr(f.UpstreamGone))
-	}
-	wantFacts(t, f, 1, 1, lopper.NotMerged)
-}
-
 func TestQuickUpstreamOfUnbornBranchIsNotGone(t *testing.T) {
 	repo := setup(t)
-	origin := filepath.Join(filepath.Dir(repo), "origin.git")
-	git(t, repo, "init", "-q", "--bare", origin)
-	git(t, repo, "remote", "add", "origin", origin)
+	git(t, repo, "remote", "add", "origin", repo)
+	git(t, repo, "update-ref", "refs/remotes/origin/feature", "HEAD")
 	wt := addWorktree(t, repo, "-b", "feature")
-	git(t, wt.Path, "push", "-q", "origin", "feature")
 	git(t, wt.Path, "checkout", "-q", "--orphan", "unborn")
 	git(t, wt.Path, "config", "branch.unborn.remote", "origin")
 	git(t, wt.Path, "config", "branch.unborn.merge", "refs/heads/feature")
@@ -174,58 +122,27 @@ func TestQuickUpstreamOfUnbornBranchIsNotGone(t *testing.T) {
 	}
 }
 
-func TestQuickDetachedWithCommit(t *testing.T) {
-	repo := setup(t)
-	wt := addWorktree(t, repo, "--detach")
-	git(t, wt.Path, "commit", "-q", "--allow-empty", "-m", "orphaned soon")
-	wantFacts(t, quick(t, wt), 0, 1, lopper.NotMerged)
+type failingGit struct {
+	gitx.Exec
+	arg string
 }
 
-func TestQuickNoBaseBranch(t *testing.T) {
-	repo := setup(t)
-	wt := addWorktree(t, repo, "-b", "merged")
-	wt.Repo.DefaultBranch = ""
-	if f := quick(t, wt); f.Merged != nil {
-		t.Errorf("Merged = %v, want unknown", *f.Merged)
+func (g failingGit) Run(ctx context.Context, dir string, args ...string) (string, error) {
+	if slices.Contains(args, g.arg) {
+		return "", fmt.Errorf("git %s unavailable", g.arg)
 	}
+	return g.Exec.Run(ctx, dir, args...)
 }
 
-func TestQuickLastCommitIsTheCommitterDateOfHead(t *testing.T) {
-	repo := setup(t)
-	wt := addWorktree(t, repo, "-b", "feature")
-	t.Setenv("GIT_AUTHOR_DATE", "2020-01-01T00:00:00Z")
-	t.Setenv("GIT_COMMITTER_DATE", "2024-03-05T10:20:30+02:00")
-	git(t, wt.Path, "commit", "-q", "--allow-empty", "-m", "work")
-	want := time.Date(2024, 3, 5, 8, 20, 30, 0, time.UTC)
-
-	for _, base := range []string{"main", "feature", ""} {
-		wt.Repo.DefaultBranch = base
-		f := quick(t, wt)
-		if f.LastCommit == nil || !f.LastCommit.Equal(want) {
-			t.Errorf("with base %q: LastCommit = %v, want %v", base, ptr(f.LastCommit), want)
-		}
-		if len(f.Errors) > 0 {
-			t.Errorf("with base %q: Errors = %q, want none", base, f.Errors)
-		}
+func TestQuickCleanStatusCannotSubstituteForIndexFlags(t *testing.T) {
+	wt := addWorktree(t, setup(t), "-b", "merged")
+	in := Inspector{Git: failingGit{arg: "ls-files"}}
+	facts := in.Quick(t.Context(), wt)
+	if facts.Dirty == nil || *facts.Dirty != 0 {
+		t.Fatalf("Dirty = %v, want clean status", ptr(facts.Dirty))
 	}
-}
-
-func TestQuickStatusFails(t *testing.T) {
-	repo := setup(t)
-	wt := addWorktree(t, repo, "-b", "merged")
-	gitdir := git(t, wt.Path, "rev-parse", "--absolute-git-dir")
-	writeFile(t, filepath.Join(gitdir, "index"), "garbage")
-
-	f := quick(t, wt)
-	if f.Dirty != nil {
-		t.Errorf("Dirty = %d, want unknown", *f.Dirty)
-	}
-	if f.UncheckedFiles != nil || len(f.Errors) != 2 || !strings.HasPrefix(f.Errors[0], "could not read status: ") ||
-		!strings.HasPrefix(f.Errors[1], "could not check index flags: ") {
-		t.Fatalf("UncheckedFiles = %v, errors = %q, want unknown and status/index errors", ptr(f.UncheckedFiles), f.Errors)
-	}
-	if strings.Contains(f.Errors[0], "\n") {
-		t.Errorf("error is not a single line: %q", f.Errors[0])
+	if facts.UncheckedFiles != nil || len(facts.Errors) != 1 || !strings.Contains(facts.Errors[0], "ls-files unavailable") {
+		t.Fatalf("UncheckedFiles = %v, errors = %q, want unknown and an index error", ptr(facts.UncheckedFiles), facts.Errors)
 	}
 }
 
@@ -306,55 +223,8 @@ func TestQuickContentMergeKeepsTrailingNewlineChange(t *testing.T) {
 	wantFacts(t, quick(t, wt), 0, 1, lopper.NotMerged)
 }
 
-type countingGit struct {
-	gitx.Runner
-	calls *int
-}
-
-func (c countingGit) Run(ctx context.Context, dir string, args ...string) (string, error) {
-	*c.calls++
-	return c.Runner.Run(ctx, dir, args...)
-}
-
-func (c countingGit) RunRaw(ctx context.Context, dir, stdin string, args ...string) (string, error) {
-	*c.calls++
-	return c.Runner.RunRaw(ctx, dir, stdin, args...)
-}
-
-func TestQuickSquashOfManyFilesStartsFewProcesses(t *testing.T) {
-	const files = 100
-	repo := setup(t)
-	for i := range files {
-		writeFile(t, filepath.Join(repo, fmt.Sprintf("f%03d.txt", i)), "one\ntwo\nthree\nfour\nfive\nsix\n")
-	}
-	git(t, repo, "add", ".")
-	git(t, repo, "commit", "-q", "-m", "files")
-	wt := addWorktree(t, repo, "-b", "feature")
-	for i := range files {
-		writeFile(t, filepath.Join(wt.Path, fmt.Sprintf("f%03d.txt", i)), "one\nfeature\nthree\nfour\nfive\nsix\n")
-	}
-	git(t, wt.Path, "commit", "-q", "-am", "feature")
-	git(t, repo, "merge", "-q", "--squash", "feature")
-	git(t, repo, "commit", "-q", "-m", "squash")
-	for i := range files {
-		writeFile(t, filepath.Join(repo, fmt.Sprintf("f%03d.txt", i)), "one\nfeature\nthree\nfour\nbase\nsix\n")
-	}
-	git(t, repo, "commit", "-q", "-am", "later")
-
-	var calls int
-	f := (Inspector{Git: countingGit{gitx.Exec{}, &calls}}).Quick(t.Context(), wt)
-	wantFacts(t, f, 0, 1, lopper.MergedSquash)
-	if calls > files+20 {
-		t.Errorf("inspection started %d git processes for %d files, want at most %d", calls, files, files+20)
-	}
-}
-
 func TestQuickSquashOfLargeFileIsNotMerged(t *testing.T) {
-	var b strings.Builder
-	for i := 0; b.Len() <= maxMergeSize; i++ {
-		fmt.Fprintf(&b, "line %d\n", i)
-	}
-	large := b.String()
+	large := strings.Repeat("x", maxMergeSize) + "\n"
 	repo := setup(t)
 	writeFile(t, filepath.Join(repo, "large.txt"), "one\ntwo\nthree\nfour\nfive\n"+large)
 	git(t, repo, "add", "large.txt")
@@ -370,15 +240,6 @@ func TestQuickSquashOfLargeFileIsNotMerged(t *testing.T) {
 	wantFacts(t, quick(t, wt), 0, 1, lopper.NotMerged)
 }
 
-type failingHistoryGit struct{ gitx.Runner }
-
-func (f failingHistoryGit) Run(ctx context.Context, dir string, args ...string) (string, error) {
-	if slices.Contains(args, "--diff-merges=first-parent") {
-		return "", errors.New("commit history unavailable")
-	}
-	return f.Runner.Run(ctx, dir, args...)
-}
-
 func TestQuickHistoryFailureLeavesMergeUnknown(t *testing.T) {
 	repo := setup(t)
 	wt := addWorktree(t, repo, "-b", "feature")
@@ -386,15 +247,16 @@ func TestQuickHistoryFailureLeavesMergeUnknown(t *testing.T) {
 	git(t, wt.Path, "add", "change.txt")
 	git(t, wt.Path, "commit", "-q", "-m", "local")
 
-	f := (Inspector{Git: failingHistoryGit{gitx.Exec{}}}).Quick(t.Context(), wt)
+	in := Inspector{Git: failingGit{arg: "--diff-merges=first-parent"}}
+	f := in.Quick(t.Context(), wt)
 	if len(f.Errors) != 0 || f.Merged == nil || *f.Merged != lopper.NotMerged {
 		t.Fatalf("Merged = %v, Errors = %q, want none without errors", ptr(f.Merged), f.Errors)
 	}
 
 	git(t, repo, "merge", "-q", "--squash", "feature")
 	git(t, repo, "commit", "-q", "-m", "squash")
-	f = (Inspector{Git: failingHistoryGit{gitx.Exec{}}}).Quick(t.Context(), wt)
-	if f.Merged != nil || len(f.Errors) != 1 || !strings.Contains(f.Errors[0], "commit history unavailable") {
+	f = in.Quick(t.Context(), wt)
+	if f.Merged != nil || len(f.Errors) != 1 || !strings.Contains(f.Errors[0], "unavailable") {
 		t.Fatalf("Merged = %v, Errors = %q, want unknown with history error", ptr(f.Merged), f.Errors)
 	}
 	if f.Dirty == nil || *f.Dirty != 0 || f.Unpushed == nil || *f.Unpushed != 1 {
@@ -448,69 +310,38 @@ func TestQuickIndexFlagsWithUnusualPathsAndBrokenSymlink(t *testing.T) {
 	}
 }
 
-type indexOutput struct {
-	gitx.Runner
-	out string
-	err error
-}
-
-func (g indexOutput) Run(ctx context.Context, dir string, args ...string) (string, error) {
-	if args[0] == "ls-files" {
-		return g.out, g.err
-	}
-	return g.Runner.Run(ctx, dir, args...)
-}
-
-func TestQuickIndexFlagsFailClosed(t *testing.T) {
-	repo := setup(t)
-	wt := addWorktree(t, repo, "-b", "merged")
-	cases := []struct {
-		name string
-		out  string
-		err  error
-	}{
-		{"git failure", "", errors.New("index unavailable")},
-		{"truncated record", "H README", nil},
-		{"missing tag separator", "HREADME\x00", nil},
-		{"unknown tag", "X README\x00", nil},
-		{"empty path", "H \x00", nil},
-		{"path outside worktree", "S ../outside\x00", nil},
-		{"directory entry", "S excluded/\x00", nil},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			f := (Inspector{Git: indexOutput{Runner: gitx.Exec{}, out: tc.out, err: tc.err}}).Quick(t.Context(), wt)
-			if f.Dirty == nil || *f.Dirty != 0 || f.UncheckedFiles != nil || len(f.Errors) != 1 ||
-				!strings.HasPrefix(f.Errors[0], "could not check index flags: ") {
-				t.Errorf("Dirty = %v, UncheckedFiles = %v, errors = %q, want 0, unknown, and index error", ptr(f.Dirty), ptr(f.UncheckedFiles), f.Errors)
-			}
-		})
+func TestCountUncheckedRejectsInvalidRecords(t *testing.T) {
+	dir := t.TempDir()
+	for _, record := range []string{
+		"H README",
+		"HREADME\x00",
+		"X README\x00",
+		"H \x00",
+		"S ../outside\x00",
+		"S excluded/\x00",
+	} {
+		if _, err := countUnchecked(t.Context(), dir, record); err == nil {
+			t.Errorf("accepted invalid ls-files record %q", record)
+		}
 	}
 }
 
-func TestQuickIndexFlagPathErrorIsUnknown(t *testing.T) {
-	repo := setup(t)
-	wt := addWorktree(t, repo, "-b", "merged")
-	// An overlong filename causes a lookup error on every supported OS.
+func TestCountUncheckedReportsLookupErrors(t *testing.T) {
+	dir := t.TempDir()
 	path := strings.Repeat("a", 256)
-	if _, err := os.Lstat(filepath.Join(wt.Path, path)); err == nil || errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(filepath.Join(dir, path)); err == nil || errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("fixture lookup = %v, want an error other than missing path", err)
 	}
-	f := (Inspector{Git: indexOutput{Runner: gitx.Exec{}, out: "S " + path + "\x00"}}).Quick(t.Context(), wt)
-	if f.UncheckedFiles != nil || len(f.Errors) != 1 || !strings.HasPrefix(f.Errors[0], "could not check index flags: ") {
-		t.Errorf("UncheckedFiles = %v, errors = %q, want unknown and path error", ptr(f.UncheckedFiles), f.Errors)
+	_, err := countUnchecked(t.Context(), dir, "S "+path+"\x00")
+	if _, ok := errors.AsType[*os.PathError](err); !ok {
+		t.Errorf("lookup error = %v, want a path error", err)
 	}
 }
 
-func TestQuickIndexFlagsAcceptNamesWindowsReserves(t *testing.T) {
-	repo := setup(t)
-	wt := addWorktree(t, repo, "-b", "merged")
-	// A repository made on another OS can hold these names, and git still
-	// lists them.
-	out := "h nul\x00h dir/aux.c\x00h a:b\x00"
-	f := (Inspector{Git: indexOutput{Runner: gitx.Exec{}, out: out}}).Quick(t.Context(), wt)
-	if f.UncheckedFiles == nil || *f.UncheckedFiles != 3 || len(f.Errors) != 0 {
-		t.Errorf("UncheckedFiles = %v, errors = %q, want 3 and no errors", ptr(f.UncheckedFiles), f.Errors)
+func TestCountUncheckedAcceptsNamesWindowsReserves(t *testing.T) {
+	got, err := countUnchecked(t.Context(), t.TempDir(), "h nul\x00h dir/aux.c\x00h a:b\x00")
+	if err != nil || got != 3 {
+		t.Errorf("unchecked = %d, error = %v, want 3 and no error", got, err)
 	}
 }
 

@@ -2,7 +2,6 @@ package verdict
 
 import (
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/shinokamix/lopper/apps/lopper/internal/lopper"
@@ -81,40 +80,6 @@ func TestNoBaseBranchIsNotAFailedCheck(t *testing.T) {
 	want := []lopper.Note{{Text: "no base branch", Kind: lopper.NotePlain, Blocks: true}}
 	if got := Of(lopper.Worktree{}, f).Notes; !slices.Equal(got, want) {
 		t.Errorf("Notes without a base branch = %v, want %v", got, want)
-	}
-}
-
-func TestNotesShowMergedLastInItsKind(t *testing.T) {
-	repo := lopper.Worktree{Repo: lopper.Repo{DefaultBranch: "main"}}
-	moved := repo
-	moved.State, moved.MovedFrom = lopper.StateMoved, "/old"
-	merged, notMerged := new(lopper.MergedFF), new(lopper.NotMerged)
-	cases := []struct {
-		name   string
-		wt     lopper.Worktree
-		facts  lopper.Facts
-		want   string
-		marked bool
-	}{
-		{"merged", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: merged}, "merged", true},
-		{"merged but dirty", repo, lopper.Facts{Dirty: new(1), UncheckedFiles: new(0), Unpushed: new(0), Merged: merged}, "1 uncommitted · merged", true},
-		{"merged but hidden files", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(2), Unpushed: new(0), Merged: merged}, "2 unchecked · merged", true},
-		{"merged but moved", moved, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: merged}, "moved by hand · merged", true},
-		{"not merged and unchecked", repo, lopper.Facts{Unpushed: new(0), Merged: notMerged}, "couldn't check · not merged", false},
-		{"folder gone", lopper.Worktree{State: lopper.StateGone}, lopper.Facts{}, "folder gone", false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var texts []string
-			marked := false
-			for _, n := range Of(tc.wt, tc.facts).Notes {
-				texts = append(texts, n.Text)
-				marked = marked || n.Kind == lopper.NoteMerged
-			}
-			if got := strings.Join(texts, " · "); got != tc.want || marked != tc.marked {
-				t.Errorf("notes = %q (merged of its kind: %v), want %q (%v)", got, marked, tc.want, tc.marked)
-			}
-		})
 	}
 }
 

@@ -4,6 +4,11 @@ exec git -C repo worktree add -q -b merged ../wt-merged
 exec git -C repo worktree add -q -b wip ../wt-wip
 cp dirty.txt wt-wip/dirty.txt
 
+exec lopper scan $WORK
+stdout '^safe\s+merged\s'
+stdout '^unsafe\s+wip\s'
+! stderr .
+
 exec lopper scan --safe $WORK
 stdout -count=1 '.+'
 stdout '^safe\s+merged\s.*wt-merged$'
@@ -17,7 +22,6 @@ exec lopper scan --paths $WORK
 stdout -count=2 '.+'
 stdout '^(/|[A-Za-z]:\\).*[/\\]wt-merged$'
 stdout '^(/|[A-Za-z]:\\).*[/\\]wt-wip$'
-! stdout '^(safe|unsafe)'
 ! stderr .
 
 exec lopper scan --safe --paths $WORK

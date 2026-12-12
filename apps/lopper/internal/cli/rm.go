@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/spf13/cobra"
@@ -127,12 +126,12 @@ var errGone = errors.New("no such directory; if a repository lists a worktree th
 	"`git worktree prune` in it removes the record")
 
 func (r *remover) remove(ctx context.Context, path string) error {
-	abs, err := filepath.Abs(path)
+	abs, err := physical(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return errGone
+	}
 	if err != nil {
 		return err
-	}
-	if _, err := os.Lstat(abs); errors.Is(err, fs.ErrNotExist) {
-		return errGone
 	}
 	wt, err := r.eng.Find(ctx, []string{abs}, abs)
 	if err != nil {

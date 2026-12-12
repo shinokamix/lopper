@@ -96,7 +96,7 @@ tasks:
       runInCI: only
 
   test-install-ps1:
-    script: powershell -NoProfile -File .github/scripts/test-install.ps1 && pwsh -NoProfile -File .github/scripts/test-install.ps1
+    script: powershell.exe -NoProfile -File .github/scripts/test-install.ps1 && pwsh -NoProfile -File .github/scripts/test-install.ps1
     toolchains: system
     inputs:
       - /install.ps1
@@ -104,6 +104,7 @@ tasks:
       - /.github/workflows/ci.yml
     options:
       os: windows
+      windowsShell: pwsh
       runFromWorkspaceRoot: true
       runInCI: only
 

@@ -25,9 +25,10 @@ go run ./cmd/lopper .tmp/fixture
 The first `moon` command installs a pre-commit hook into this checkout: it
 checks the formatting of Go files and of the site, and tidiness of both go.mod
 files, when a commit changes them, in seconds.
-CI runs what `moon check --all` does, skipping tasks no changed file affects,
-plus the tasks that run only in CI; run it before pushing to catch the rest
-early.
+Linux runs `moon ci` across the workspace. On macOS and Windows, `moon ci`
+selects affected tasks from the CLI tests and the platform's installer checks.
+Define the files that trigger each task in its Moon `inputs`, not in the
+workflow. Run `moon check --all` before pushing to check all local tasks.
 
 Applications live under `apps/` as separate Moon projects. The Go CLI is
 `apps/lopper`, with its own module, tools and build configuration. Moon runs its

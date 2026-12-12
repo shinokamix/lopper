@@ -37,8 +37,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-      - uses: $/.github/actions/setup-ci
+      - uses: moonrepo/setup-toolchain@261c62cb5b0f580c7be7c8cd0f023a2e96756095 # v0.6.4
         with:
+          auto-install: true
           cache: false
       - run: moon run lopper:vuln
       # Without it, the notes of a release after its candidates list only what

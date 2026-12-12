@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -58,17 +57,9 @@ func directories(_ *cobra.Command, args []string) error {
 }
 
 func scanOptions(args []string) (engine.Options, error) {
-	if len(args) == 0 {
-		roots, err := defaultRoots()
-		return remembered(engine.Options{Roots: roots}), err
-	}
-	roots := make([]string, 0, len(args))
-	for _, a := range args {
-		abs, err := filepath.Abs(a)
-		if err != nil {
-			return engine.Options{}, err
-		}
-		roots = append(roots, abs)
+	roots, err := physicalRoots(args)
+	if err != nil {
+		return engine.Options{}, err
 	}
 	return remembered(engine.Options{Roots: roots}), nil
 }

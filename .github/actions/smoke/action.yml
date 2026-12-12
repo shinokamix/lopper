@@ -34,7 +34,7 @@ runs:
 
         mkdir bin
         case $archive in
-        *.zip) unzip -q "$archive" -d bin ;;
+        *.zip) pwsh -NoProfile -Command Expand-Archive -LiteralPath "$archive" -DestinationPath bin ;;
         *) tar -xzf "$archive" -C bin ;;
         esac
 

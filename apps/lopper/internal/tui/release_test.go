@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -27,13 +28,12 @@ func updatingApp(t *testing.T, install func(context.Context, string) error) (a *
 		close(ch)
 		return ch
 	}
-	a.updates = Updates{
+	a.start(Updates{
 		Current: "v0.1.0", Latest: "v0.2.0", Repo: "https://github.com/shinokamix/lopper",
 		Install:  install,
 		Postpone: func(tag string) { *putOff = append(*putOff, "postpone "+tag) },
 		Skip:     func(tag string) { *putOff = append(*putOff, "skip "+tag) },
-	}
-	a.offer = &offer{tag: "v0.2.0"}
+	})
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
 	return a, scans, putOff
 }
@@ -48,14 +48,8 @@ func TestNewerReleaseIsOfferedBeforeTheScan(t *testing.T) {
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			a, scans, putOff := updatingApp(t, nil)
-			screen := view(a)
-			for _, want := range []string{"lopper v0.1.0 → v0.2.0", "https://github.com/shinokamix/lopper/releases/tag/v0.2.0", "enter update", "esc not now", "s skip this version"} {
-				if !strings.Contains(screen, want) {
-					t.Errorf("update screen lacks %q:\n%s", want, screen)
-				}
-			}
 			if *scans != 0 {
-				t.Errorf("scan started while the update is offered")
+				t.Fatal("scan started while the update is offered")
 			}
 
 			settle(a, press(a, tc.key))
@@ -79,6 +73,12 @@ func TestOfferedReleaseIsInstalledWithEnter(t *testing.T) {
 		return nil
 	})
 
+	screen := view(a)
+	for _, want := range []string{"lopper v0.1.0 → v0.2.0", "https://github.com/shinokamix/lopper/releases/tag/v0.2.0", "enter update", "esc not now", "s skip this version"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("update screen lacks %q:\n%s", want, screen)
+		}
+	}
 	settle(a, press(a, tea.KeyEnter))
 	if screen := view(a); !strings.Contains(screen, "update failed: download: connection reset") || !strings.Contains(screen, "enter update") {
 		t.Errorf("failed install is not shown with a way to retry:\n%s", screen)
@@ -98,39 +98,17 @@ func TestOfferedReleaseIsInstalledWithEnter(t *testing.T) {
 	}
 }
 
-func TestInstallWithoutPermissionIsNotRetried(t *testing.T) {
-	var tries int
-	a, _, _ := updatingApp(t, func(context.Context, string) error {
-		tries++
-		return fmt.Errorf("cannot write to /usr/local/bin: %w; run sudo lopper update", fs.ErrPermission)
-	})
-	settle(a, press(a, tea.KeyEnter))
-	settle(a, press(a, tea.KeyEnter))
-	screen := view(a)
-	if tries != 1 || strings.Contains(screen, "enter update") || !strings.Contains(screen, "esc not now") {
-		t.Errorf("install without permission is offered again (%d tries):\n%s", tries, screen)
-	}
-	if !strings.Contains(screen, "run sudo lopper update") {
-		t.Errorf("the way to update is not shown:\n%s", screen)
-	}
-}
-
 type brokenTerminal struct{}
 
 func (brokenTerminal) Read([]byte) (int, error) { return 0, errors.New("input/output error") }
 
 func TestEndingWhileInstallingStopsIt(t *testing.T) {
-	typed := func(keys string) io.Reader {
-		r, w := io.Pipe()
-		go func() { _, _ = w.Write([]byte(keys)) }()
-		return r
-	}
 	for _, tc := range []struct {
 		name    string
 		input   io.Reader
 		failure bool
 	}{
-		{"q", typed("q"), false},
+		{"q", strings.NewReader("q"), false},
 		{"terminal error", brokenTerminal{}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -148,7 +126,7 @@ func TestEndingWhileInstallingStopsIt(t *testing.T) {
 			if screen := view(a); !strings.Contains(screen, "installing…") || !strings.Contains(screen, "q quit") {
 				t.Errorf("installing screen does not offer q:\n%s", screen)
 			}
-			done := make(chan error)
+			done := make(chan error, 1)
 			go func() { done <- a.run(cancel, tea.WithInput(tc.input), tea.WithOutput(io.Discard)) }()
 			select {
 			case err := <-done:
@@ -162,84 +140,74 @@ func TestEndingWhileInstallingStopsIt(t *testing.T) {
 	}
 }
 
-func TestUpdateScreenFitsSmallScreen(t *testing.T) {
+func TestSmallScreenShowsPermissionErrorWithoutRetry(t *testing.T) {
+	var tries int
 	a, _, _ := updatingApp(t, func(context.Context, string) error {
+		tries++
 		return fmt.Errorf("cannot write to /usr/local/bin: open /usr/local/bin/.lopper-update-3141592: %w; run sudo lopper update", fs.ErrPermission)
 	})
-	a.Update(tea.WindowSizeMsg{Width: 34, Height: 8})
-	lines := plainLines(a)
-	for _, want := range []string{"enter update", "esc not now", "s skip this version", "q quit"} {
-		if !strings.Contains(view(a), want) {
-			t.Errorf("small update screen lacks %q:\n%s", want, view(a))
+	check := func(height int, want ...string) {
+		t.Helper()
+		a.Update(tea.WindowSizeMsg{Width: 34, Height: height})
+		lines := plainLines(a)
+		if len(lines) > height {
+			t.Errorf("%d lines on a %d-line screen", len(lines), height)
+		}
+		for _, line := range lines {
+			if width := ansi.StringWidth(line); width > 34 {
+				t.Errorf("line is %d cells wide on a 34-cell screen: %q", width, line)
+			}
+		}
+		text := strings.Join(strings.Fields(strings.Join(lines, " ")), " ")
+		for _, label := range append(want, "esc not now", "s skip this version", "q quit") {
+			if !strings.Contains(text, label) {
+				t.Errorf("34×%d screen lacks %q: %s", height, label, text)
+			}
 		}
 	}
-	for _, l := range lines {
-		if w := ansi.StringWidth(l); w > 34 {
-			t.Errorf("line is %d cells wide on a 34-cell screen: %q", w, l)
-		}
-	}
-	if len(lines) > 8 {
-		t.Errorf("%d lines on an 8-line screen:\n%s", len(lines), view(a))
-	}
-
+	check(8, "enter update")
 	settle(a, press(a, tea.KeyEnter))
-	text := strings.Join(strings.Fields(view(a)), " ")
-	for _, want := range []string{"update failed", "run sudo lopper update", "esc not now", "s skip this version", "q quit"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("after the error, small update screen lacks %q:\n%s", want, view(a))
-		}
+	check(8, "update failed", "run sudo lopper update")
+	settle(a, press(a, tea.KeyEnter))
+	if tries != 1 || strings.Contains(view(a), "enter update") {
+		t.Errorf("install without permission is offered again (%d tries)", tries)
 	}
-	if n := len(plainLines(a)); n > 8 {
-		t.Errorf("%d lines on an 8-line screen:\n%s", n, view(a))
-	}
-	a.Update(tea.WindowSizeMsg{Width: 34, Height: 6})
-	for _, want := range []string{"run sudo lopper update", "esc not now", "s skip this version", "q quit"} {
-		if !strings.Contains(view(a), want) {
-			t.Errorf("after the error, a 34×6 screen lacks %q:\n%s", want, view(a))
-		}
-	}
-	for _, l := range plainLines(a) {
-		if w := ansi.StringWidth(l); w > 34 {
-			t.Errorf("line is %d cells wide on a 34-cell screen: %q", w, l)
-		}
-	}
-	if n := len(plainLines(a)); n > 6 {
-		t.Errorf("%d lines on a 6-line screen:\n%s", n, view(a))
-	}
+	check(6, "run sudo lopper update")
 }
 
 func TestInstallDroppedByQuitNeitherRunsNorHoldsExit(t *testing.T) {
-	var calls int
-	a, _, _ := updatingApp(t, func(context.Context, string) error { calls++; return nil })
-	cmd := a.install()
-	exited := make(chan struct{})
-	go func() { a.installs.close(); close(exited) }()
-	select {
-	case <-exited:
-	case <-time.After(5 * time.Second):
-		t.Fatal("exit waits for an install that never started")
-	}
-	if msg := cmd(); msg != nil || calls != 0 {
-		t.Errorf("install ran after the TUI quit: %v, %d calls", msg, calls)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		a, _, _ := updatingApp(t, func(context.Context, string) error {
+			t.Fatal("install ran after the TUI quit")
+			return nil
+		})
+		cmd := a.install()
+		a.installs.close()
+		if msg := cmd(); msg != nil {
+			t.Errorf("dropped install returned %v", msg)
+		}
+	})
 }
 
 func TestExitWaitsForRunningInstall(t *testing.T) {
-	started, finish := make(chan struct{}), make(chan struct{})
-	a, _, _ := updatingApp(t, func(context.Context, string) error {
-		close(started)
-		<-finish
-		return nil
+	synctest.Test(t, func(t *testing.T) {
+		started, finish := make(chan struct{}), make(chan struct{})
+		a, _, _ := updatingApp(t, func(context.Context, string) error {
+			close(started)
+			<-finish
+			return nil
+		})
+		go a.install()()
+		<-started
+		exited := false
+		go func() {
+			a.installs.close()
+			exited = true
+		}()
+		synctest.Wait()
+		if exited {
+			t.Error("exit did not wait for the running install")
+		}
+		close(finish)
 	})
-	go a.install()()
-	<-started
-	exited := make(chan struct{})
-	go func() { a.installs.close(); close(exited) }()
-	select {
-	case <-exited:
-		t.Fatal("exit did not wait for the running install")
-	case <-time.After(50 * time.Millisecond):
-	}
-	close(finish)
-	<-exited
 }

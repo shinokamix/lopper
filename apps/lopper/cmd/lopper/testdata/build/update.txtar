@@ -1,7 +1,12 @@
 # Resolve the local module before committing, so the tagged build is clean.
 env GOWORK=off
 env GOPROXY=off
-exec go build -mod=mod -o ../warmup.exe .
+env MODULE=github.com/shinokamix/lopper/apps/lopper
+cp $LOPPER_ROOT/cmd/lopper/main.go main.go
+cp $LOPPER_ROOT/go.mod go.mod
+cp $LOPPER_ROOT/go.sum go.sum
+exec go mod edit -module=$MODULE/buildtest -require=$MODULE@v0.0.0 -replace=$MODULE=$LOPPER_ROOT
+exec go list -mod=mod -deps .
 exec git init -q
 exec git add main.go go.mod go.sum
 exec git -c core.hooksPath=empty-hooks -c user.name=lopper -c user.email=test@lopper.invalid commit -qm init

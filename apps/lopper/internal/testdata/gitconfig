@@ -1,0 +1,7 @@
+[user]
+	name = lopper
+	email = test@lopper.invalid
+[init]
+	defaultBranch = main
+[maintenance]
+	auto = false

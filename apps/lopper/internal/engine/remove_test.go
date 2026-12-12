@@ -11,6 +11,7 @@ import (
 
 	"github.com/shinokamix/lopper/apps/lopper/internal/gitx"
 	"github.com/shinokamix/lopper/apps/lopper/internal/lopper"
+	"github.com/shinokamix/lopper/apps/lopper/internal/testgit"
 )
 
 func gitRepo(t *testing.T) (repo, wt string) {
@@ -19,13 +20,7 @@ func gitRepo(t *testing.T) (repo, wt string) {
 		t.Skip("git not installed")
 	}
 	dir := t.TempDir()
-	gitconfig := filepath.Join(dir, ".gitconfig")
-	content := "[user]\n\tname = lopper\n\temail = test@lopper.invalid\n[init]\n\tdefaultBranch = main\n"
-	if err := os.WriteFile(gitconfig, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_CONFIG_GLOBAL", gitconfig)
+	testgit.Configure(t)
 	repo, wt = filepath.Join(dir, "repo"), filepath.Join(dir, "wt")
 	git(t, dir, "init", "-q", repo)
 	git(t, repo, "commit", "-q", "--allow-empty", "-m", "init")
@@ -84,7 +79,8 @@ func TestRemoveLetsGitGuardLateWork(t *testing.T) {
 	}
 }
 
-func TestRemoveRechecksIndexFlagsAfterScan(t *testing.T) {
+func mergedWorktree(t *testing.T) string {
+	t.Helper()
 	repo, path := gitRepo(t)
 	file := filepath.Join(path, "tracked.txt")
 	if err := os.WriteFile(file, []byte("committed\n"), 0o600); err != nil {
@@ -93,7 +89,12 @@ func TestRemoveRechecksIndexFlagsAfterScan(t *testing.T) {
 	git(t, path, "add", "tracked.txt")
 	git(t, path, "commit", "-q", "-m", "tracked file")
 	git(t, repo, "merge", "-q", "work")
+	return path
+}
 
+func TestRemoveRechecksIndexFlagsAfterScan(t *testing.T) {
+	path := mergedWorktree(t)
+	file := filepath.Join(path, "tracked.txt")
 	eng := New()
 	var wt lopper.Worktree
 	checked := false
@@ -145,14 +146,8 @@ func (h hiddenEdit) Run(ctx context.Context, dir string, args ...string) (string
 }
 
 func TestRemoveChecksIndexFlagsLast(t *testing.T) {
-	repo, wt := gitRepo(t)
+	wt := mergedWorktree(t)
 	file := filepath.Join(wt, "tracked.txt")
-	if err := os.WriteFile(file, []byte("committed\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	git(t, wt, "add", "tracked.txt")
-	git(t, wt, "commit", "-q", "-m", "tracked file")
-	git(t, repo, "merge", "-q", "work")
 
 	eng := &Engine{git: hiddenEdit{Runner: gitx.Exec{}, wt: wt, file: "tracked.txt"}}
 	err := eng.Remove(t.Context(), lopper.Worktree{Path: wt}, false)

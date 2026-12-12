@@ -5,6 +5,14 @@ agents too. On top of it:
 
 - Never open a PR unless the developer asks for one.
 
+## Tests
+
+Verify every change. A temporary reproduction is enough when existing tests or
+static checks already cover the risk. Keep a regression test when it protects
+meaningful behavior they would miss, not the current implementation or a mock's
+call sequence. Changes to deletion safety always require permanent tests as
+described in CONTRIBUTING.md. See [.agents/skills/meaningful-tests/SKILL.md](.agents/skills/meaningful-tests/SKILL.md).
+
 ## Comments
 
 Write no comment by default. A comment stays only if it is one of these:

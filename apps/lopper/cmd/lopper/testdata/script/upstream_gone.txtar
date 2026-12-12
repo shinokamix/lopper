@@ -8,10 +8,18 @@ exec git -C wt push -q -u origin feature
 
 exec lopper scan --json $WORK
 stdout '"upstream_gone": false'
+stdout '"unpushed": 0'
+stdout '"merged": "none"'
+stdout '"safe": false'
 
 exec git -C origin.git branch -q -D feature
 exec git -C wt fetch -q --prune
 exec lopper scan --json $WORK
 stdout '"upstream_gone": true'
+stdout '"dirty": 0'
+stdout '"unchecked_files": 0'
+stdout '"unpushed": 1'
+stdout '"merged": "none"'
+! stdout '"errors":'
 stdout '"safe": false'
 ! stdout '"safe": true'

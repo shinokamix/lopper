@@ -2,8 +2,10 @@ exec git init -q repo
 exec git -C repo commit -q --allow-empty -m init
 
 exec git -C repo worktree add -q -b stale ../wt-stale
+env GIT_AUTHOR_DATE=2019-01-01T00:00:00Z
 env GIT_COMMITTER_DATE=2020-01-02T03:04:05+02:00
 exec git -C wt-stale commit -q --allow-empty -m old
+env GIT_AUTHOR_DATE=
 env GIT_COMMITTER_DATE=
 
 exec git -C repo worktree add -q -b fresh ../wt-fresh

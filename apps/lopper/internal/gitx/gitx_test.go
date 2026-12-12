@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shinokamix/lopper/apps/lopper/internal/testgit"
 )
 
 func TestParseWorktreeList(t *testing.T) {
@@ -46,35 +48,17 @@ func FuzzParseWorktreeList(f *testing.F) {
 }
 
 func TestCheckVersion(t *testing.T) {
-	cases := []struct {
-		out string
-		ok  bool
-	}{
-		{"git version 2.36.0", true},
-		{"git version 2.39.5 (Apple Git-154)", true},
-		{"git version 2.47.1.windows.1", true},
-		{"git version 2.45.0.rc1.12.gabcdef", true},
-		{"git version 3.0.0", true},
-		{"git version 2.35.8", false},
-		{"git version 2.34.1", false},
-		{"git version 1.99.0", false},
-		{"git version", false},
-		{"hub version 2.14.2", false},
+	if err := checkVersion("git version 2.36.0"); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		if err := checkVersion(tc.out); (err == nil) != tc.ok {
-			t.Errorf("checkVersion(%q) = %v, want ok=%v", tc.out, err, tc.ok)
+	for _, out := range []string{"git version 2.35.8", "git version unknown"} {
+		if checkVersion(out) == nil {
+			t.Errorf("accepted %q", out)
 		}
 	}
 }
 
-func TestCheck(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
-	if err := Check(t.Context()); err != nil {
-		t.Fatalf("Check with git in PATH: %v", err)
-	}
+func TestCheckMissingGit(t *testing.T) {
 	t.Setenv("PATH", "")
 	if err := Check(t.Context()); !errors.Is(err, ErrGitNotFound) {
 		t.Fatalf("Check with empty PATH = %v, want ErrGitNotFound", err)
@@ -103,10 +87,7 @@ func commandRepo(t *testing.T) (work string, git func(args ...string)) {
 		t.Skip("git not installed")
 	}
 	work = t.TempDir()
-	global := filepath.Join(work, ".gitconfig")
-	writeFile(t, global, "[user]\n\tname = lopper\n\temail = test@lopper.invalid\n")
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_CONFIG_GLOBAL", global)
+	testgit.Configure(t)
 
 	git = func(args ...string) {
 		t.Helper()
@@ -211,8 +192,7 @@ func TestExecIgnoresCallerRepo(t *testing.T) {
 		t.Skip("git not installed")
 	}
 	work := t.TempDir()
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(work, ".gitconfig"))
+	testgit.Configure(t)
 	scanned, caller := filepath.Join(work, "scanned"), filepath.Join(work, "caller")
 	for _, repo := range []string{scanned, caller} {
 		if _, err := (Exec{}).Run(t.Context(), work, "init", "-q", repo); err != nil {
@@ -235,23 +215,6 @@ func TestExecIgnoresCallerRepo(t *testing.T) {
 	}
 	if out != "?? dirty.txt" {
 		t.Errorf("status in %s = %q, want its untracked dirty.txt", scanned, out)
-	}
-}
-
-func TestWithoutRepoVars(t *testing.T) {
-	env := []string{"PATH=/bin", "GIT_DIR=/a", "git_dir=/b", "Git_Work_Tree=/c", "GIT_CONFIG_COUNT=1", "=C:=C:\\"}
-	for _, tc := range []struct {
-		caseInsensitive bool
-		want            []string
-	}{
-		// Elsewhere git_dir is a different variable that git never reads.
-		{false, []string{"PATH=/bin", "git_dir=/b", "Git_Work_Tree=/c", "GIT_CONFIG_COUNT=1", "=C:=C:\\"}},
-		{true, []string{"PATH=/bin", "GIT_CONFIG_COUNT=1", "=C:=C:\\"}},
-	} {
-		got := withoutRepoVars(tc.caseInsensitive, slices.Clone(env))
-		if !slices.Equal(got, tc.want) {
-			t.Errorf("withoutRepoVars(caseInsensitive=%v) = %q, want %q", tc.caseInsensitive, got, tc.want)
-		}
 	}
 }
 

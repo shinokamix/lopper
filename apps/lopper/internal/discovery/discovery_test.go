@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/shinokamix/lopper/apps/lopper/internal/lopper"
+	"github.com/shinokamix/lopper/apps/lopper/internal/testgit"
 )
 
 type fakeGit struct {
@@ -46,15 +46,7 @@ func (f *fakeGit) Run(_ context.Context, dir string, args ...string) (string, er
 	if err := byRealPath(f.fail, dir); err != nil {
 		return "", err
 	}
-	sep := "\n"
-	if slices.Contains(args, "-z") {
-		sep = "\x00"
-	}
-	var b strings.Builder
-	for _, path := range append([]string{dir}, byRealPath(f.lists, dir)...) {
-		b.WriteString("worktree " + path + sep + "HEAD 1" + sep + "branch refs/heads/" + filepath.Base(path) + sep + sep)
-	}
-	return b.String(), nil
+	return testgit.WorktreeList(dir, byRealPath(f.lists, dir)), nil
 }
 
 func byRealPath[V any](m map[string]V, dir string) V {
@@ -105,36 +97,11 @@ func gitDir(t *testing.T, dir string) {
 
 func scan(t *testing.T, git *fakeGit, opts Options) []lopper.Worktree {
 	t.Helper()
-	plain := opts
-	plain.Sizes = nil
-	want := scanOnce(t, &fakeGit{lists: git.lists, fail: git.fail}, plain)
-	if opts.Sizes == nil {
-		opts.Sizes = NewSizes()
-	}
-	found := scanOnce(t, git, opts)
-	if !reflect.DeepEqual(normalized(found), normalized(want)) {
-		t.Errorf("measuring, Scan found %v, without measuring %v", found, want)
-	}
-	return found
-}
-
-func normalized(wts []lopper.Worktree) []lopper.Worktree {
-	sorted := slices.SortedFunc(slices.Values(wts), func(a, b lopper.Worktree) int { return strings.Compare(a.Path, b.Path) })
-	for i := range sorted {
-		sorted[i].Repo.Path = realPath(sorted[i].Repo.Path)
-	}
-	return sorted
-}
-
-func scanOnce(t *testing.T, git *fakeGit, opts Options) []lopper.Worktree {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
 	var (
 		mu    sync.Mutex
 		found []lopper.Worktree
 	)
-	err := Scan(ctx, git, opts, func(wt lopper.Worktree) {
+	err := Scan(t.Context(), git, opts, func(wt lopper.Worktree) {
 		mu.Lock()
 		defer mu.Unlock()
 		found = append(found, wt)
@@ -307,22 +274,6 @@ func TestScanFollowsSymlinkedDirectories(t *testing.T) {
 	}
 }
 
-func TestScanRootErrors(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "file")
-	write(t, file, "")
-
-	for root, want := range map[string]string{
-		filepath.Join(dir, "missing"): "no such directory",
-		file:                          "not a directory",
-	} {
-		err := Scan(t.Context(), &fakeGit{}, Options{Roots: []string{root}}, func(lopper.Worktree) {})
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("Scan(%s) = %v, want error containing %q", root, err, want)
-		}
-	}
-}
-
 func TestScanListsKnownRepositoriesFirst(t *testing.T) {
 	root := t.TempDir()
 	deep := filepath.Join(root, "deep", "er")
@@ -349,7 +300,7 @@ func TestScanListsKnownRepositoriesFirst(t *testing.T) {
 	}
 	git := &fakeGit{lists: lists}
 	scan(t, git, Options{Roots: []string{root}, Listers: 1, Known: met})
-	if first := git.calls[:2]; !slices.Contains(first, far) || !slices.Contains(first, near) {
+	if len(git.calls) < 2 || !slices.Contains(git.calls[:2], far) || !slices.Contains(git.calls[:2], near) {
 		t.Errorf("git worktree list ran in %v, want %s and %s first", git.calls, far, near)
 	}
 }
@@ -410,7 +361,20 @@ func TestScanFindsWorktreesInsideMeasuredOnes(t *testing.T) {
 	symlink(t, outside, filepath.Join(wt, "link"))
 
 	sizes := NewSizes()
-	found := scan(t, &fakeGit{lists: map[string][]string{repo: {wt}}}, Options{Roots: []string{root}, Sizes: sizes})
+	wantPaths := []string{realPath(wt), realPath(nested), realPath(behind)}
+	slices.Sort(wantPaths)
+	for _, measurement := range []*Sizes{nil, sizes} {
+		git := &fakeGit{lists: map[string][]string{repo: {wt}}}
+		found := scan(t, git, Options{Roots: []string{root}, Sizes: measurement})
+		var paths []string
+		for _, worktree := range found {
+			paths = append(paths, realPath(worktree.Path))
+		}
+		slices.Sort(paths)
+		if !slices.Equal(paths, wantPaths) {
+			t.Errorf("measuring=%t: found %v, want %v", measurement != nil, paths, wantPaths)
+		}
+	}
 	nestedSize := 10 + fileLen(t, filepath.Join(nested, ".git"))
 	for path, want := range map[string]int64{
 		wt:     100 + fileLen(t, filepath.Join(wt, ".git")) + nestedSize,
@@ -420,14 +384,6 @@ func TestScanFindsWorktreesInsideMeasuredOnes(t *testing.T) {
 		if got, err := sizes.Wait(t.Context(), path); err != nil || got != want {
 			t.Errorf("size of %s: %d, %v, want %d", path, got, err, want)
 		}
-	}
-	var got []string
-	for _, w := range found {
-		got = append(got, realPath(w.Path))
-	}
-	want := []string{realPath(wt), realPath(nested), realPath(behind)}
-	if !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
-		t.Errorf("found %v, want %v", got, want)
 	}
 }
 

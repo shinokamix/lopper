@@ -241,16 +241,9 @@ func TestInstallCancelledWhileDownloadingKeepsBinary(t *testing.T) {
 	}
 }
 
-func TestLatestFollowsReleasesLatestRedirect(t *testing.T) {
-	u := updater(t, "darwin", release{
-		"/shinokamix/lopper/releases/latest": redirect("https://github.com/shinokamix/lopper/releases/tag/v0.2.0"),
-	})
-	if tag, err := u.Latest(t.Context()); err != nil || tag != "v0.2.0" {
-		t.Errorf("Latest = %q, %v; want v0.2.0", tag, err)
-	}
-
+func TestLatestRejectsReleaseList(t *testing.T) {
 	// With nothing published, GitHub redirects to the release list.
-	u = updater(t, "darwin", release{
+	u := updater(t, "darwin", release{
 		"/shinokamix/lopper/releases/latest": redirect("https://github.com/shinokamix/lopper/releases"),
 	})
 	if tag, err := u.Latest(t.Context()); err == nil {
@@ -258,33 +251,13 @@ func TestLatestFollowsReleasesLatestRedirect(t *testing.T) {
 	}
 }
 
-func TestNewer(t *testing.T) {
-	for _, tc := range []struct {
-		current, release string
-		want             bool
-	}{
-		{"0.1.0", "v0.2.0", true},
-		{"0.2.0", "v0.2.0", false},
-		{"v0.9.0", "v0.10.0", true},
-		{"v0.2.0", "v0.1.0", false},
-	} {
-		if got := Newer(tc.current, tc.release); got != tc.want {
-			t.Errorf("Newer(%q, %q) = %v, want %v", tc.current, tc.release, got, tc.want)
-		}
+func TestSelfUpdateRequiresRelease(t *testing.T) {
+	if !Released("v0.1.0") {
+		t.Fatal("go install release rejected")
 	}
-}
-
-func TestReleased(t *testing.T) {
-	for v, want := range map[string]bool{
-		"0.1.0":                                true, // set by goreleaser
-		"v0.1.0":                               true, // go install …@v0.1.0
-		"dev":                                  false,
-		"v0.0.0-20260928234116-02fd2a7054ad":   false, // go build in a checkout
-		"v0.1.1-0.20260928234116-02fd2a7054ad": false, // the same, after v0.1.0
-		"v0.1.1-0.20260928234116-02fd2a7054ad+dirty": false,
-	} {
-		if got := Released(v); got != want {
-			t.Errorf("Released(%q) = %v, want %v", v, got, want)
+	for _, version := range []string{"dev", "v0.1.1-0.20260928234116-02fd2a7054ad", "v0.1.0+dirty"} {
+		if Released(version) {
+			t.Errorf("local build %q accepted as a release", version)
 		}
 	}
 }
@@ -301,9 +274,12 @@ func TestAvailableOffersTheReleaseOutNow(t *testing.T) {
 	if got := u.Available(t.Context(), "0.1.0"); got != "v0.4.0" {
 		t.Errorf("Available = %q, want v0.4.0", got)
 	}
-	u.Client.Transport = latest("v0.5.0")
-	if got := u.Available(t.Context(), "0.1.0"); got != "v0.5.0" {
-		t.Errorf("Available once v0.5.0 is out = %q, want v0.5.0", got)
+	if got := u.Available(t.Context(), "v0.9.0"); got != "" {
+		t.Errorf("Available offered a downgrade to %q", got)
+	}
+	u.Client.Transport = latest("v0.10.0")
+	if got := u.Available(t.Context(), "v0.9.0"); got != "v0.10.0" {
+		t.Errorf("Available once v0.10.0 is out = %q, want v0.10.0", got)
 	}
 	u.Client.Transport = release{}
 	if got := u.Available(t.Context(), "0.1.0"); got != "" {

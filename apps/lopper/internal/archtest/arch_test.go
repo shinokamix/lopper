@@ -22,6 +22,7 @@ var layers = map[string][]string{
 	"internal/lopper":   {},
 	"internal/gitx":     {},
 	"internal/archtest": {},
+	"internal/testgit":  {},
 	"internal/pathx":    {},
 	"internal/update":   {},
 	"internal/catalog":  {"internal/pathx"},

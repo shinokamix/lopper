@@ -33,52 +33,50 @@ func TestRememberReplacesOnlyBelowRoots(t *testing.T) {
 }
 
 func TestKnownIgnoresUnusableFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "repos.json")
-	c := Catalog{path}
 	for name, content := range map[string]string{
 		"damaged":       `{"version": 1, "places": [`,
 		"other version": `{"version": 2, "places": ["/repo/.git"]}`,
 	} {
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if got := c.Known(); got != nil {
-			t.Errorf("%s file: Known() = %v, want none", name, got)
-		}
-	}
-
-	place := filepath.Join(t.TempDir(), ".git")
-	if err := c.Remember(nil, []string{place}); err != nil {
-		t.Fatal(err)
-	}
-	if got := c.Known(); !slices.Equal(got, []string{place}) {
-		t.Errorf("Known() = %v after Remember, want [%s]", got, place)
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "repos.json")
+			c := Catalog{path}
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Known(); got != nil {
+				t.Errorf("Known() = %v, want none", got)
+			}
+			place := filepath.Join(dir, ".git")
+			if err := c.Remember(nil, []string{place}); err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Known(); !slices.Equal(got, []string{place}) {
+				t.Errorf("Known() = %v after Remember, want [%s]", got, place)
+			}
+		})
 	}
 }
 
-func TestRememberConcurrentWritersKeepBothPlaces(t *testing.T) {
-	c := Catalog{filepath.Join(t.TempDir(), "cache", "repos.json")}
+func TestRememberConcurrentWritersKeepAllPlaces(t *testing.T) {
+	dir := t.TempDir()
+	c := Catalog{filepath.Join(dir, "cache", "repos.json")}
 	const n = 32
 	start := make(chan struct{})
-	errs := make(chan error, n)
 	want := make([]string, 0, n)
 	var wg sync.WaitGroup
 	for i := range n {
-		place := filepath.Join(t.TempDir(), "repo-"+strconv.Itoa(i), ".git")
+		place := filepath.Join(dir, "repo-"+strconv.Itoa(i), ".git")
 		want = append(want, place)
 		wg.Go(func() {
 			<-start
-			errs <- c.Remember(nil, []string{place})
+			if err := c.Remember(nil, []string{place}); err != nil {
+				t.Error(err)
+			}
 		})
 	}
 	close(start)
 	wg.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
 
 	slices.Sort(want)
 	if got := c.Known(); !slices.Equal(got, want) {

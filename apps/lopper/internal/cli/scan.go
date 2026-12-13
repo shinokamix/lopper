@@ -122,7 +122,9 @@ func newScanCmd(eng *engine.Engine) *cobra.Command {
 				if r.Safe {
 					safe = "safe"
 				}
-				fmt.Fprintf(w, "%-7s %-40s %s\n", safe, r.branchLabel, r.Path)
+				if _, err := fmt.Fprintf(w, "%-7s %-40s %s\n", safe, r.branchLabel, r.Path); err != nil {
+					return err
+				}
 			}
 			return nil
 		},

@@ -10,7 +10,7 @@ import (
 // waits for the new one, leaves Ctrl+C to it and exits with its code. It
 // returns only if it fails.
 func (u *Updater) Restart() error {
-	p, err := os.StartProcess(u.Exe, os.Args, &os.ProcAttr{Files: []*os.File{os.Stdin, os.Stdout, os.Stderr}}) //nolint:gosec // G702: Exe is this binary, as updated
+	p, err := os.StartProcess(u.Exe, os.Args, &os.ProcAttr{Files: []*os.File{os.Stdin, os.Stdout, os.Stderr}})
 	if err != nil {
 		return err
 	}

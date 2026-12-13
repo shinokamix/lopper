@@ -228,11 +228,10 @@ func (u *Updater) get(ctx context.Context, url string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("download: %w", err)
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download %s: %s", url, resp.Status)
+		return nil, errors.Join(fmt.Errorf("download %s: %s", url, resp.Status), resp.Body.Close())
 	}
-	return readAll(resp.Body)
+	return readAndClose(resp.Body)
 }
 
 // checksum finds the SHA-256 of name in a checksums.txt, whose lines are
@@ -261,8 +260,7 @@ func unpack(archive []byte, isZip bool) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		defer r.Close()
-		return readAll(r)
+		return readAndClose(r)
 	}
 	gz, err := gzip.NewReader(bytes.NewReader(archive))
 	if err != nil {
@@ -283,6 +281,11 @@ func unpack(archive []byte, isZip bool) ([]byte, error) {
 	}
 }
 
+func readAndClose(r io.ReadCloser) ([]byte, error) {
+	data, err := readAll(r)
+	return data, errors.Join(err, r.Close())
+}
+
 func readAll(r io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(r, maxDownload+1))
 	if err == nil && len(data) > maxDownload {
@@ -294,21 +297,22 @@ func readAll(r io.Reader) ([]byte, error) {
 // Windows cannot replace or delete a running binary but can rename it away.
 // Each update renames it to a new name, since the one the previous update
 // renamed may still run, and deletes the old ones that no longer run.
-func replace(exe string, bin []byte, windows bool) error {
+func replace(exe string, bin []byte, windows bool) (err error) {
 	dir := filepath.Dir(exe)
 	tmp, err := os.CreateTemp(dir, ".lopper-update-*")
 	if err != nil {
 		return fmt.Errorf("cannot write to %s: %w", dir, err)
 	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(bin); err != nil {
-		_ = tmp.Close()
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.Remove(tmp.Name()))
+		}
+	}()
+	_, writeErr := tmp.Write(bin)
+	if err := errors.Join(writeErr, tmp.Close()); err != nil {
 		return err
 	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp.Name(), 0o755); err != nil { //nolint:gosec // G302: an executable must be executable
+	if err := os.Chmod(tmp.Name(), 0o755); err != nil {
 		return err
 	}
 	if windows {
@@ -322,8 +326,7 @@ func replace(exe string, bin []byte, windows bool) error {
 			return err
 		}
 		if err := os.Rename(tmp.Name(), exe); err != nil {
-			_ = os.Rename(old, exe)
-			return err
+			return errors.Join(err, os.Rename(old, exe))
 		}
 		return nil
 	}

@@ -5,6 +5,13 @@ agents too. On top of it:
 
 - Never open a PR unless the developer asks for one.
 
+## Static analysis
+
+- Fix the underlying problem with the simplest idiomatic code.
+- Never add indirection or switch APIs just to silence a linter.
+- Report suspected false positives instead of suppressing diagnostics or
+  weakening checks.
+
 ## Tests
 
 Verify every change. A temporary reproduction is enough when existing tests or
@@ -31,8 +38,6 @@ If you are unsure that a comment fits the list, delete it. Beyond that:
 - A note such as "do not remove" or "IMPORTANT", or a long justification, marks
   a constraint the code does not enforce. Enforce it with a type, a runtime
   check, a test or a lint rule, then delete the note.
-- Keep a `//nolint` only when the rule is wrong for that line or checks pure
-  style. If the rule guards correctness or safety, fix the code.
 - Delete a comment that fails these rules. Do not shorten it into one that
   fails them too.
 - Check a claim about git, an OS or a library before you keep it. Delete the

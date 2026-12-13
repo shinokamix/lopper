@@ -35,15 +35,17 @@ func newUpdateCmd(version string) *cobra.Command {
 			}
 			current := "v" + strings.TrimPrefix(version, "v")
 			if !update.Newer(version, latest) {
-				fmt.Fprintf(cmd.OutOrStdout(), "lopper %s is the latest release\n", current)
-				return nil
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), "lopper %s is the latest release\n", current)
+				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "updating lopper %s to %s…\n", current, latest)
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "updating lopper %s to %s…\n", current, latest); err != nil {
+				return err
+			}
 			if err := u.Install(cmd.Context(), latest); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "updated %s to %s\n", u.Exe, latest)
-			return nil
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "updated %s to %s\n", u.Exe, latest)
+			return err
 		},
 	}
 }

@@ -286,7 +286,7 @@ func blobHeader(header string) (id string, size int, err error) {
 // their contents, leaves current unchanged. merge-file uses git's built-in
 // text merge, skips attribute merge drivers and, with --stdout, writes no
 // objects. It merges temporary files because --object-id needs git 2.43.
-func MergeUnchanged(ctx context.Context, r Runner, dir, current, ancestor, other string) (bool, error) {
+func MergeUnchanged(ctx context.Context, r Runner, dir, current, ancestor, other string) (unchanged bool, err error) {
 	blobs := [3]string{current, ancestor, other}
 	for _, blob := range blobs {
 		if strings.IndexByte(blob, 0) >= 0 {
@@ -297,7 +297,12 @@ func MergeUnchanged(ctx context.Context, r Runner, dir, current, ancestor, other
 	if err != nil {
 		return false, err
 	}
-	defer os.RemoveAll(tmp)
+	defer func() {
+		if cleanupErr := os.RemoveAll(tmp); cleanupErr != nil {
+			unchanged = false
+			err = errors.Join(err, cleanupErr)
+		}
+	}()
 	paths := []string{filepath.Join(tmp, "current"), filepath.Join(tmp, "ancestor"), filepath.Join(tmp, "other")}
 	for i, path := range paths {
 		if err := os.WriteFile(path, []byte(blobs[i]), 0o600); err != nil {

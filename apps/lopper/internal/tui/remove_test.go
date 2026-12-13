@@ -332,13 +332,7 @@ func TestQuitWhileRemovingStopsAfterCurrent(t *testing.T) {
 	if quit := press(a, 'q'); quit != nil {
 		t.Fatalf("q during removal returned %T, want to wait for the current one", quit())
 	}
-	var quit bool
-	for _, c := range removing().(tea.BatchMsg) {
-		if msg, ok := c().(removedMsg); ok {
-			_, next := a.Update(msg)
-			_, quit = next().(tea.QuitMsg)
-		}
-	}
+	quit := settle(a, removing)
 	if want := []string{"one"}; !quit || !slices.Equal(rm.calls, want) {
 		t.Errorf("quit %v after removing %v, want to quit after %v", quit, rm.calls, want)
 	}
@@ -354,10 +348,8 @@ func TestQuitWhileRemovingTheLastOneShowsWhatWasRemoved(t *testing.T) {
 
 	removing := press(a, tea.KeyEnter)
 	press(a, 'q')
-	for _, c := range removing().(tea.BatchMsg) {
-		if msg, ok := c().(removedMsg); ok {
-			a.Update(msg)
-		}
+	if !settle(a, removing) {
+		t.Fatal("expected to quit after the last removal")
 	}
 	if v := view(a); !strings.Contains(v, "1 worktree removed") {
 		t.Errorf("last screen before quitting does not show the removal:\n%s", v)

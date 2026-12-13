@@ -2,8 +2,7 @@ import type { APIRoute } from "astro";
 
 export const GET: APIRoute = ({ site }) => {
   const home = new URL("/", site).href;
-  const notes = new URL("/notes", site).href;
-  const scanJson = new URL("/scan-json", site).href;
+  const docs = new URL("/docs", site).href;
   const repo = "https://github.com/shinokamix/lopper";
   const body = `# lopper
 
@@ -16,8 +15,8 @@ A worktree is safe to delete only when Git tracks it where it sits, it is not lo
 ## Docs
 
 - [Home](${home}): installation, demo, commands and FAQ
-- [What the notes mean](${notes}): what each note means and how to resolve notes that block removal
-- [scan --json](${scanJson}): each field \`lopper scan --json\` prints, its type and when it is omitted
+- [Worktree notes](${docs}#notes): what each note means and how to resolve notes that block removal
+- [scan --json](${docs}#scan-json): each field \`lopper scan --json\` prints, its type and when it is omitted
 
 ## Source
 

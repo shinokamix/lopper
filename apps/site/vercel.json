@@ -3,6 +3,16 @@
   "trailingSlash": false,
   "redirects": [
     {
+      "source": "/notes",
+      "destination": "/docs#notes",
+      "permanent": true
+    },
+    {
+      "source": "/scan-json",
+      "destination": "/docs#scan-json",
+      "permanent": true
+    },
+    {
       "source": "/:file(install\\.sh|install\\.ps1)",
       "destination": "https://github.com/shinokamix/lopper/releases/latest/download/:file",
       "permanent": false

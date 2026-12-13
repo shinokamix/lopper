@@ -297,7 +297,12 @@ func MergeUnchanged(ctx context.Context, r Runner, dir, current, ancestor, other
 	if err != nil {
 		return false, err
 	}
-	defer func() { err = errors.Join(err, os.RemoveAll(tmp)) }()
+	defer func() {
+		if cleanupErr := os.RemoveAll(tmp); cleanupErr != nil {
+			unchanged = false
+			err = errors.Join(err, cleanupErr)
+		}
+	}()
 	paths := []string{filepath.Join(tmp, "current"), filepath.Join(tmp, "ancestor"), filepath.Join(tmp, "other")}
 	for i, path := range paths {
 		if err := os.WriteFile(path, []byte(blobs[i]), 0o600); err != nil {

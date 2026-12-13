@@ -9,8 +9,13 @@ export default defineConfig([
   { linterOptions: { noInlineConfig: true } },
   js.configs.recommended,
   {
+    files: ["**/*.astro", "**/*.ts"],
+    extends: [tseslint.configs.recommended],
+  },
+  {
     files: ["**/*.ts"],
-    extends: [tseslint.configs.recommendedTypeChecked],
+    ignores: ["**/*.astro/*.ts"],
+    extends: [tseslint.configs.recommendedTypeCheckedOnly],
     languageOptions: {
       parserOptions: {
         projectService: true,
@@ -22,6 +27,7 @@ export default defineConfig([
   {
     files: ["**/*.astro"],
     rules: {
+      ...tseslint.configs.eslintRecommended.rules,
       "astro/no-set-html-directive": "error",
     },
   },

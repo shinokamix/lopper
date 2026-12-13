@@ -61,10 +61,8 @@ changes how soon worktrees appear, never which, and nothing is removed
 without being checked again. Set `LOPPER_NO_CACHE=1` to scan without it.
 
 Each worktree comes with notes such as "moved by hand" or "not
-confirmed by git". [What the notes mean](https://lopper.dev/notes)
-says what each one means and how to resolve it, and
-[scan --json](https://lopper.dev/scan-json) describes each field
-scripts can read.
+confirmed by git". The docs explain [how to resolve each note](https://lopper.dev/docs#notes)
+and describe [the JSON fields scripts can read](https://lopper.dev/docs#scan-json).
 
 ## Clean up after agents
 

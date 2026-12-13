@@ -1,0 +1,489 @@
+---
+import { Code } from "astro/components";
+import Layout from "../components/Layout.astro";
+
+const fields = {
+  worktree: [
+    ["path", "string", "Absolute path to the worktree."],
+    [
+      "repo",
+      "string",
+      "Main worktree or bare repository path, even if deleted.",
+    ],
+    [
+      "branch",
+      "string?",
+      "Checked-out branch. Omitted for detached or unknown HEAD.",
+    ],
+    ["safe", "boolean", "Whether removal is safe. A failed check means false."],
+    ["locked", "boolean?", "Protected from removal by Git."],
+    ["prunable", "boolean?", "The folder is gone. Safe unless locked."],
+    [
+      "orphaned",
+      "boolean?",
+      "The repository is gone or no longer lists the worktree.",
+    ],
+    ["moved_from", "string?", "Path Git still expects after a manual move."],
+    ["unconfirmed", "string?", "Why Git could not confirm the worktree."],
+    ["facts", "object", "Individual check results, possibly empty."],
+  ],
+  facts: [
+    [
+      "dirty",
+      "integer?",
+      "Changed, staged or untracked entries. An untracked folder counts once.",
+    ],
+    [
+      "unchecked_files",
+      "integer?",
+      "Files marked assume-unchanged or skip-worktree.",
+    ],
+    [
+      "unpushed",
+      "integer?",
+      "Commits on neither the base nor any remote branch at the last fetch.",
+    ],
+    [
+      "merged",
+      "string?",
+      "How changes reached the base. Omitted without a base branch.",
+    ],
+    ["last_commit", "string?", "Committer date of HEAD in UTC (RFC 3339)."],
+    [
+      "upstream_gone",
+      "boolean?",
+      "Whether the configured upstream was missing at the last fetch.",
+    ],
+    [
+      "size_bytes",
+      "integer?",
+      "Total size of regular files in bytes. Zero for a missing folder.",
+    ],
+    [
+      "errors",
+      "string[]?",
+      "One message per failed check. Omitted if no check failed.",
+    ],
+  ],
+} as const;
+
+const example = `[
+  {
+    "path": "/home/me/fix-login",
+    "repo": "/home/me/app",
+    "branch": "fix-login",
+    "safe": true,
+    "facts": {
+      "dirty": 0,
+      "unchecked_files": 0,
+      "unpushed": 0,
+      "merged": "content",
+      "last_commit": "2026-10-28T14:03:11Z",
+      "upstream_gone": false,
+      "size_bytes": 482113536
+    }
+  }
+]`;
+---
+
+<Layout
+  title="Docs · lopper"
+  description="Resolve Git worktree notes that block removal and look up the fields in lopper scan --json."
+>
+  <main>
+    <header>
+      <h1>
+        <a href="/">lopper</a> <span>/</span> docs
+      </h1>
+      <nav aria-label="Documentation">
+        <a href="#notes">notes</a>
+        <a href="#scan-json">scan --json</a>
+      </nav>
+    </header>
+
+    <section id="notes">
+      <h2>worktree notes</h2>
+      <p>Run commands in the worktree unless noted otherwise.</p>
+      <h3 id="blocking">blocks removal</h3>
+      <details id="locked">
+        <summary>
+          <strong>locked</strong>
+          <span>Protected from removal by Git.</span>
+        </summary>
+        <div>
+          Check the lock reason with <code>git worktree list --porcelain</code>.
+          Once nothing uses the worktree, run{" "}
+          <code>git worktree unlock &lt;path&gt;</code>.
+        </div>
+      </details>
+      <details id="uncommitted">
+        <summary>
+          <strong>3 uncommitted</strong>
+          <span>Changed or untracked files remain.</span>
+        </summary>
+        <div>
+          Review staged, unstaged and untracked entries with{" "}
+          <code>git status</code>. Commit them or run <code>git stash -u</code>.
+        </div>
+      </details>
+      <details id="unchecked">
+        <summary>
+          <strong>2 unchecked</strong>
+          <span>Index flags may hide edits.</span>
+        </summary>
+        <div>
+          Find affected files with <code>git ls-files -v | grep '^[a-zS]'</code>
+          . Clear the matching flag:
+          <ul>
+            <li>
+              <code>
+                git update-index --no-assume-unchanged -- &lt;file&gt;
+              </code>
+            </li>
+            <li>
+              <code>git update-index --no-skip-worktree -- &lt;file&gt;</code>
+            </li>
+          </ul>
+        </div>
+      </details>
+      <details id="unpushed">
+        <summary>
+          <strong>1 unpushed</strong>
+          <span>No remote branch contains this commit.</span>
+        </summary>
+        <div>
+          The commit is on neither the base nor a remote branch. Run{" "}
+          <code>git push</code>, or <code>git fetch</code> if you pushed
+          elsewhere.
+        </div>
+      </details>
+      <details id="not-merged">
+        <summary>
+          <strong>not merged</strong>
+          <span>Changes are missing from the base branch.</span>
+        </summary>
+        <div>
+          Merge the changes, or run <code>git fetch</code> if they were merged
+          on the remote.
+        </div>
+      </details>
+      <details id="no-base-branch">
+        <summary>
+          <strong>no base branch</strong>
+          <span>lopper cannot tell whether the changes are merged.</span>
+        </summary>
+        <div>
+          Git has no <code>origin/HEAD</code>, <code>main</code> or{" "}
+          <code>master</code>. Set the default with{" "}
+          <code>git remote set-head origin --auto</code>.
+        </div>
+      </details>
+      <details id="couldnt-check">
+        <summary>
+          <strong>couldn't check</strong>
+          <span>Part of the worktree status is unknown.</span>
+        </summary>
+        <div>
+          Check <a href="#facts-errors">facts.errors</a> in{" "}
+          <code>lopper scan --json</code> and rerun the failed Git command.
+        </div>
+      </details>
+      <details id="moved-by-hand">
+        <summary>
+          <strong>moved by hand</strong>
+          <span>Git expects the folder at another path.</span>
+        </summary>
+        <div>
+          Run <code>git worktree repair</code> in the new location.
+        </div>
+      </details>
+      <details id="not-confirmed-by-git">
+        <summary>
+          <strong>not confirmed by git</strong>
+          <span>The repository record may be damaged.</span>
+        </summary>
+        <div>
+          Check <a href="#worktree-unconfirmed">unconfirmed</a> in{" "}
+          <a href="#scan-json">scan --json</a>. For a missing or empty{" "}
+          <code>gitdir</code>, run <code>git worktree repair</code>. If{" "}
+          <code>HEAD</code> or <code>commondir</code> is missing, repair won't
+          work. Copy out your files before removing the folder.
+        </div>
+      </details>
+      <details id="not-tracked-by-git">
+        <summary>
+          <strong>not tracked by git</strong>
+          <span>The repository or worktree record is gone.</span>
+        </summary>
+        <div>
+          If the repository moved, run{" "}
+          <code>git worktree repair &lt;path&gt;</code> from the repository.
+          Otherwise, back up your files before using{" "}
+          <code>lopper rm --force &lt;path&gt;</code>.
+        </div>
+      </details>
+      <h3 id="informational">informational</h3>
+      <details id="merged">
+        <summary>
+          <strong>merged</strong>
+          <span>The base already contains the changes.</span>
+        </summary>
+        <div>
+          No action needed. A squash, rebase or cherry-pick can count as merged
+          even when the commit IDs differ.
+        </div>
+      </details>
+      <details id="folder-gone">
+        <summary>
+          <strong>folder gone</strong>
+          <span>Only the Git record remains.</span>
+        </summary>
+        <div>
+          <code>lopper rm</code> skips it. Run <code>git worktree prune</code>{" "}
+          in the repository to clear unlocked records.
+        </div>
+      </details>
+    </section>
+
+    <section id="scan-json">
+      <h2>scan --json</h2>
+      <p>
+        <code>lopper scan --json [path...]</code> writes a JSON array to stdout
+        in discovery order. Each item represents a linked worktree. No matches
+        return <code>[]</code>. Messages go to stderr.
+      </p>
+      <Code code={example} lang="json" theme="github-dark" />
+
+      <p>
+        <code>?</code> means the field may be omitted, not set to{" "}
+        <code>null</code>.
+      </p>
+      {Object.entries(fields).map(([group, rows]) => (
+        <>
+          <h3 id={group}>{group}</h3>
+          {group === "worktree" ? (
+            <p>
+              <code>locked</code>, <code>prunable</code> and{" "}
+              <code>orphaned</code> are omitted when false.
+            </p>
+          ) : (
+            <p>
+              Unknown results are omitted. Known values include <code>0</code>{" "}
+              and <code>false</code>. Git checks are skipped for orphaned and
+              prunable worktrees.
+            </p>
+          )}
+          <table aria-labelledby={group}>
+            <thead>
+              <tr>
+                <th>field</th>
+                <th>type</th>
+                <th>description</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(([field, type, description]) => {
+                const id = `${group}-${field.replaceAll("_", "-")}`;
+                return (
+                  <tr id={id}>
+                    <th scope="row">
+                      <a href={`#${id}`}>{field}</a>
+                    </th>
+                    <td class="type">{type}</td>
+                    <td>
+                      {description}
+                      {field === "merged" && (
+                        <ul>
+                          <li>
+                            <code>"ancestor"</code> — HEAD is in the base.
+                          </li>
+                          <li>
+                            <code>"content"</code> — equivalent changes.
+                          </li>
+                          <li>
+                            <code>"none"</code> — not merged.
+                          </li>
+                        </ul>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </>
+      ))}
+    </section>
+  </main>
+</Layout>
+
+<style>
+  main {
+    --text: color-mix(in srgb, var(--dim) 60%, var(--fg));
+    overflow-wrap: anywhere;
+  }
+
+  header,
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.5lh 3ch;
+  }
+
+  header {
+    justify-content: space-between;
+    padding: 2lh var(--pad) 0;
+  }
+
+  nav,
+  thead th {
+    color: var(--dim);
+  }
+
+  h1 span,
+  a:hover,
+  .type,
+  :target > th a {
+    color: var(--accent);
+  }
+
+  h1 a,
+  th a {
+    text-decoration: none;
+  }
+
+  section {
+    padding-block: 2lh;
+  }
+
+  h2 {
+    font-size: 1.4em;
+  }
+
+  h3 {
+    margin: 1.5lh 0 0.5lh;
+    font-size: 1em;
+  }
+
+  [id] {
+    scroll-margin-top: 1lh;
+  }
+
+  p,
+  details div,
+  summary span,
+  td {
+    color: var(--text);
+  }
+
+  p {
+    margin-top: 0.5lh;
+  }
+
+  summary {
+    display: grid;
+    grid-template-columns: 1ch 22ch 1fr;
+    row-gap: 0;
+  }
+
+  summary span {
+    font-weight: 400;
+  }
+
+  details:target,
+  tr:target,
+  tbody tr:hover {
+    background: var(--band);
+  }
+
+  details div {
+    max-width: var(--measure);
+  }
+
+  code,
+  tbody th {
+    color: var(--fg);
+  }
+
+  ul {
+    margin: 0.4lh 0 0;
+    padding-left: 2ch;
+  }
+
+  section :global(pre) {
+    margin-top: 1lh;
+    background: var(--band) !important;
+  }
+
+  table {
+    width: 100%;
+    margin-top: 0.75lh;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: 0.875rem;
+  }
+
+  th,
+  td {
+    padding: 0.55lh 1ch;
+    vertical-align: top;
+    border-bottom: 1px solid var(--line);
+  }
+
+  thead th {
+    background: var(--band);
+    font-weight: 400;
+  }
+
+  th:first-child {
+    width: 20ch;
+  }
+
+  .type {
+    width: 12ch;
+    white-space: nowrap;
+  }
+
+  @media (width < 54rem) {
+    summary {
+      grid-template-columns: 1ch 1fr;
+    }
+
+    summary span {
+      grid-column: 2;
+    }
+
+    thead {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      overflow: hidden;
+    }
+
+    tbody,
+    table {
+      display: block;
+    }
+
+    tbody tr {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.15lh 1.5ch;
+      padding-block: 0.65lh;
+      border-bottom: 1px solid var(--line);
+    }
+
+    tbody th:first-child,
+    td.type,
+    td {
+      padding: 0;
+      border: 0;
+      width: auto;
+    }
+
+    td:last-child {
+      flex-basis: 100%;
+    }
+  }
+</style>

@@ -333,48 +333,6 @@ const commands: [string, string][] = [
     height: auto;
   }
 
-  summary {
-    display: flex;
-    gap: 1.5ch;
-    margin-inline: calc(-1 * var(--pad));
-    padding: 0.25lh var(--pad);
-    cursor: pointer;
-    list-style: none;
-  }
-
-  summary:hover,
-  summary:focus-visible {
-    background: var(--cursor);
-    outline: 0;
-  }
-
-  details[open] summary {
-    font-weight: 700;
-  }
-
-  summary::-webkit-details-marker {
-    display: none;
-  }
-
-  summary::before {
-    content: "+";
-    color: var(--dim);
-  }
-
-  summary:hover::before,
-  details[open] summary::before {
-    color: var(--fg);
-  }
-
-  details[open] summary::before {
-    content: "−";
-  }
-
-  details p {
-    padding: 0.5lh 0 1lh 2.5ch;
-    color: var(--dim);
-  }
-
   details code {
     color: var(--fg);
     white-space: nowrap;

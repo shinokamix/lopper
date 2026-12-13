@@ -2,6 +2,9 @@ package discovery
 
 import (
 	"context"
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,19 +58,24 @@ func repoPath(gitDir string) string {
 	return gitDir
 }
 
-func hasLinkedWorktrees(gitDir string) bool {
+func hasLinkedWorktrees(gitDir string) (bool, error) {
 	f, err := os.Open(filepath.Join(gitDir, "worktrees"))
-	if err != nil {
-		return false
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
 	}
-	defer f.Close()
-	names, _ := f.Readdirnames(1)
-	return len(names) > 0
+	if err != nil {
+		return false, err
+	}
+	names, err := f.Readdirnames(1)
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return len(names) > 0, errors.Join(err, f.Close())
 }
 
 func listRepo(ctx context.Context, git gitx.Runner, gitDir string, emit func(lopper.Worktree)) (lopper.Repo, error) {
-	if !hasLinkedWorktrees(gitDir) {
-		return lopper.Repo{}, nil
+	if linked, err := hasLinkedWorktrees(gitDir); err != nil || !linked {
+		return lopper.Repo{}, err
 	}
 	dir := repoPath(gitDir)
 	if dir == gitDir {

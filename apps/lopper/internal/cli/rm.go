@@ -52,19 +52,21 @@ func newRmCmd(eng *engine.Engine) *cobra.Command {
 			failed, unsafe := 0, 0
 			for _, a := range paths {
 				err := rm.remove(cmd.Context(), a)
+				var writeErr error
 				if left, ok := errors.AsType[*engine.RecordLeftError](err); ok {
-					fmt.Fprintf(cmd.OutOrStdout(), "removed %s; %v\n", a, left)
-					continue
-				}
-				if err != nil {
+					_, writeErr = fmt.Fprintf(cmd.OutOrStdout(), "removed %s; %v\n", a, left)
+				} else if err != nil {
 					failed++
 					if _, ok := errors.AsType[*engine.NotSafeError](err); ok {
 						unsafe++
 					}
-					fmt.Fprintf(cmd.ErrOrStderr(), "%s: not removed: %v\n", a, err)
-					continue
+					_, writeErr = fmt.Fprintf(cmd.ErrOrStderr(), "%s: not removed: %v\n", a, err)
+				} else {
+					_, writeErr = fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", a)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", a)
+				if writeErr != nil {
+					return writeErr
+				}
 			}
 			if failed > 0 {
 				return &notRemovedError{failed: failed, unsafe: unsafe, total: len(paths), forceable: !allSafe}

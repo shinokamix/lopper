@@ -235,6 +235,22 @@ func TestScanFindsNestedSubmoduleRepos(t *testing.T) {
 	}
 }
 
+func TestScanFollowsSymlinkedCommonDirFile(t *testing.T) {
+	repo, worktree := t.TempDir(), t.TempDir()
+	linkWorktree(t, repo, worktree)
+	common := filepath.Join(repo, ".git", "worktrees", filepath.Base(worktree), "commondir")
+	external := filepath.Join(t.TempDir(), "commondir")
+	if err := os.Rename(common, external); err != nil {
+		t.Fatal(err)
+	}
+	symlink(t, external, common)
+	git := &fakeGit{lists: map[string][]string{repo: {worktree}}}
+	found := scan(t, git, Options{Roots: []string{worktree}})
+	if len(found) != 1 || found[0].Path != worktree || found[0].Repo.Path != repo {
+		t.Fatalf("found %+v, want %s of %s", found, worktree, repo)
+	}
+}
+
 func symlink(t *testing.T, target, link string) {
 	t.Helper()
 	mkdir(t, filepath.Dir(link))

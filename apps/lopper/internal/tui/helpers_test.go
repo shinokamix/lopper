@@ -27,20 +27,25 @@ func press(a *app, code rune) tea.Cmd {
 	return cmd
 }
 
-func settle(a *app, cmd tea.Cmd) {
+func settle(a *app, cmd tea.Cmd) bool {
 	if cmd == nil {
-		return
+		return false
 	}
 	switch msg := cmd().(type) {
+	case tea.QuitMsg:
+		return true
 	case tea.BatchMsg:
 		for _, c := range msg {
-			settle(a, c)
+			if settle(a, c) {
+				return true
+			}
 		}
 	case spinner.TickMsg, nil:
 	default:
 		_, next := a.Update(msg)
-		settle(a, next)
+		return settle(a, next)
 	}
+	return false
 }
 
 func view(a *app) string { return ansi.Strip(a.View().Content) }

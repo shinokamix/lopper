@@ -11,5 +11,5 @@ import (
 // is the new release, and passes the same arguments. It returns only if it
 // fails.
 func (u *Updater) Restart() error {
-	return syscall.Exec(u.Exe, os.Args, os.Environ()) //nolint:gosec // G204: Exe is this binary, as updated
+	return syscall.Exec(u.Exe, os.Args, os.Environ())
 }

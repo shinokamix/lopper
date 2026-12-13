@@ -11,6 +11,7 @@
   },
   "devDependencies": {
     "@astrojs/check": "^0.9",
+    "@eslint/js": "^10",
     "@types/node": "^24",
     "eslint": "^10",
     "eslint-plugin-astro": "^3",

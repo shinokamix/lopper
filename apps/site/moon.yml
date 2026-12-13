@@ -52,8 +52,8 @@ tasks:
       - '@group(tooling)'
 
   lint:
-    description: Fail if a file imports another project by path
-    command: eslint .
+    description: Check TypeScript, Astro and workspace imports
+    command: eslint . --max-warnings 0
     inputs: *checked
 
   format:

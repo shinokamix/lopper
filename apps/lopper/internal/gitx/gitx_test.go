@@ -91,7 +91,7 @@ func commandRepo(t *testing.T) (work string, git func(args ...string)) {
 
 	git = func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", work}, args...)...)
+		cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", work}, args...)...)
 		cmd.Env = Environ()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
@@ -222,7 +222,7 @@ func TestRepoVarsCoverGit(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
-	out, err := exec.Command("git", "rev-parse", "--local-env-vars").Output()
+	out, err := exec.CommandContext(t.Context(), "git", "rev-parse", "--local-env-vars").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,11 +271,11 @@ func TestBinarySkipsXcrunShim(t *testing.T) {
 	if !filepath.IsAbs(got) || got == "/usr/bin/git" || filepath.Dir(got) == planted {
 		t.Fatalf("findGit() = %q, want the git that /usr/bin/git starts", got)
 	}
-	shim, err := exec.Command("/usr/bin/git", "version").Output()
+	shim, err := exec.CommandContext(t.Context(), "/usr/bin/git", "version").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	direct, err := exec.Command(got, "version").Output()
+	direct, err := exec.CommandContext(t.Context(), got, "version").Output()
 	if err != nil {
 		t.Fatal(err)
 	}

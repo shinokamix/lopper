@@ -25,7 +25,7 @@ func TestUpdateBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cacheDirs, err := exec.Command("go", "env", "GOCACHE", "GOMODCACHE").Output()
+	cacheDirs, err := exec.CommandContext(t.Context(), "go", "env", "GOCACHE", "GOMODCACHE").Output()
 	if err != nil {
 		t.Fatal(err)
 	}

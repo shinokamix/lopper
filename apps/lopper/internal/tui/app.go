@@ -17,7 +17,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/shinokamix/lopper/apps/lopper/internal/engine"
-	"github.com/shinokamix/lopper/apps/lopper/internal/lopper"
 )
 
 type eventMsg struct {
@@ -32,7 +31,7 @@ const rankEvery = time.Second
 type app struct {
 	ctx      context.Context
 	scan     func(context.Context) <-chan engine.Event
-	remove   func(ctx context.Context, wt lopper.Worktree, force bool) error
+	remove   func(context.Context, engine.Entry) error
 	now      func() time.Time
 	updates  Updates
 	offer    *offer
@@ -56,7 +55,7 @@ type app struct {
 // Engine is what the TUI needs of [engine.Engine].
 type Engine interface {
 	Scan(ctx context.Context, opts engine.Options) <-chan engine.Event
-	Remove(ctx context.Context, wt lopper.Worktree, force bool) error
+	RemoveConfirmed(context.Context, engine.Entry) error
 }
 
 func newApp(aliases []alias) *app {
@@ -79,7 +78,7 @@ func Run(ctx context.Context, eng Engine, opts engine.Options, updates Updates) 
 	a := newApp(pathAliases())
 	a.ctx = ctx
 	a.scan = func(ctx context.Context) <-chan engine.Event { return eng.Scan(ctx, opts) }
-	a.remove = eng.Remove
+	a.remove = eng.RemoveConfirmed
 	a.start(updates)
 	if err := a.run(cancel); err != nil || !a.restart {
 		return err
@@ -157,9 +156,9 @@ func (a *app) nextRank() tea.Cmd {
 func (a *app) removeNext() tea.Cmd {
 	ctx, remove, rm := a.ctx, a.remove, a.removal
 	i := rm.next
-	wt, force := rm.items[i].row.worktree, rm.items[i].force()
+	selected := *rm.items[i].row
 	rm.started = a.now()
-	return func() tea.Msg { return removedMsg{i: i, err: remove(ctx, wt, force)} }
+	return func() tea.Msg { return removedMsg{i: i, err: remove(ctx, selected)} }
 }
 
 func (a *app) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -310,7 +309,7 @@ func (a *app) removed(msg removedMsg) tea.Cmd {
 	it := rm.items[msg.i]
 	it.done, it.err = true, msg.err
 	if it.removed() {
-		a.list.drop(a.store, it.row.worktree.ID)
+		a.list.drop(a.store, it.row.Worktree().ID)
 	}
 	rm.next++
 	if rm.next < len(rm.items) && !rm.quitting {

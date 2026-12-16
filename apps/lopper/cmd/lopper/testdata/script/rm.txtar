@@ -37,6 +37,10 @@ exec git -C repo worktree add -q -b here ../wt-here
 cd wt-here
 ! exec lopper rm --force .
 stderr 'the current directory is inside it'
+mkdir nested
+cd nested
+! exec lopper rm --force ..
+stderr 'the current directory is inside it'
 cd $WORK
 exists wt-here/.git
 

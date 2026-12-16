@@ -61,17 +61,13 @@ func scanOptions(args []string) (engine.Options, error) {
 	if err != nil {
 		return engine.Options{}, err
 	}
-	return remembered(engine.Options{Roots: roots}), nil
-}
-
-func remembered(opts engine.Options) engine.Options {
-	if os.Getenv("LOPPER_NO_CACHE") != "" {
-		return opts
+	opts := engine.Options{Roots: roots}
+	if os.Getenv("LOPPER_NO_CACHE") == "" {
+		cache := catalog.Open()
+		opts.Known = cache.Known()
+		opts.Remember = func(places []string) { _ = cache.Remember(roots, places) }
 	}
-	c := catalog.Open()
-	opts.Known = c.Known()
-	opts.Remember = func(places []string) { _ = c.Remember(opts.Roots, places) }
-	return opts
+	return opts, nil
 }
 
 func offerUpdates(ctx context.Context, version string) tui.Updates {

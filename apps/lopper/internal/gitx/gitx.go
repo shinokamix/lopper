@@ -440,14 +440,26 @@ func briefly(err error) error {
 	return err
 }
 
+type Force int
+
+const (
+	ForceNone Force = iota
+	ForceDirty
+	ForceLocked
+)
+
 // RemoveWorktree removes the linked worktree at path of the repository at
 // repo, or only git's record of it when the directory is gone. Unless
 // forced, git refuses when the worktree is locked or has modified or
 // untracked files. git deletes ignored files with it and keeps the branch.
-func RemoveWorktree(ctx context.Context, r Runner, repo, path string, force bool) error {
+func RemoveWorktree(ctx context.Context, r Runner, repo, path string, force Force) error {
 	args := []string{"worktree", "remove"}
-	if force {
-		args = append(args, "--force", "--force") // twice for a locked one
+	switch force {
+	case ForceNone:
+	case ForceDirty:
+		args = append(args, "--force")
+	case ForceLocked:
+		args = append(args, "--force", "--force")
 	}
 	_, err := r.Run(ctx, repo, append(args, path)...)
 	return briefly(err)

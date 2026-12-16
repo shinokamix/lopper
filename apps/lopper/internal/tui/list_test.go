@@ -14,10 +14,10 @@ import (
 )
 
 func sized(a *app, id, repo string, size int64) {
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 		ID: lopper.ID(id), Path: "/w/" + id, Branch: id, Repo: lopper.Repo{Path: repo},
-	}}})
-	a.Update(eventMsg{ev: engine.FactsUpdated{ID: lopper.ID(id), Facts: lopper.Facts{SizeBytes: &size}}})
+	})})
+	inspected(a, lopper.ID(id), lopper.Facts{SizeBytes: &size})
 }
 
 func typeText(a *app, s string) {
@@ -43,15 +43,15 @@ func wantOrder(t *testing.T, a *app, texts ...string) {
 func TestRowsHoldStillWhileTheScanGoesOn(t *testing.T) {
 	a := testApp()
 	a.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: "small", Branch: "small", Repo: lopper.Repo{Path: "/r/one"}}}})
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: "large", Branch: "large", Repo: lopper.Repo{Path: "/r/two"}}}})
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{ID: "small", Branch: "small", Repo: lopper.Repo{Path: "/r/one"}})})
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{ID: "large", Branch: "large", Repo: lopper.Repo{Path: "/r/two"}})})
 	lines := plainLines(a)
 	at := lineWith(t, lines, "small")
 	factsAt := strings.Index(lines[at], "checking…")
 
 	size := int64(2_000_000_000)
-	a.Update(eventMsg{ev: engine.FactsUpdated{ID: "large", Facts: lopper.Facts{SizeBytes: &size}}})
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: "long", Branch: "feature/a-branch-longer-than-any-before", Repo: lopper.Repo{Path: "/r/two"}}}})
+	inspected(a, "large", lopper.Facts{SizeBytes: &size})
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{ID: "long", Branch: "feature/a-branch-longer-than-any-before", Repo: lopper.Repo{Path: "/r/two"}})})
 
 	lines = plainLines(a)
 	if now := lineWith(t, lines, "small"); now != at {
@@ -76,7 +76,7 @@ func TestSCyclesLargestOldestAndFound(t *testing.T) {
 		{"z-huge", "/r/zeta", 1000, 30},
 	} {
 		id := lopper.ID(row.id)
-		a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: id, Branch: row.id, Path: "/w/" + row.id, Repo: lopper.Repo{Path: row.repo}}}})
+		a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{ID: id, Branch: row.id, Path: "/w/" + row.id, Repo: lopper.Repo{Path: row.repo}})})
 		if row.days > 0 {
 			inspected(a, id, lopper.Facts{SizeBytes: &row.size, LastCommit: new(testNow.AddDate(0, 0, -row.days))})
 		}
@@ -169,9 +169,9 @@ func searchApp() *app {
 		{"fix/typo", "/r/app", lopper.Facts{Dirty: new(3), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.NotMerged)}},
 		{"chore/deps", "/r/api", lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(2), Merged: new(lopper.NotMerged)}},
 	} {
-		a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{
+		a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 			ID: lopper.ID(wt.id), Path: "/w/" + wt.id, Branch: wt.id, Repo: lopper.Repo{Path: wt.repo},
-		}}})
+		})})
 		inspected(a, lopper.ID(wt.id), wt.facts)
 	}
 	return a
@@ -278,7 +278,7 @@ func TestNavigationKeepsSelectionVisible(t *testing.T) {
 	a := testApp()
 	a.Update(tea.WindowSizeMsg{Width: 100, Height: 8})
 	for _, branch := range []string{"first", "second", "third"} {
-		a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: lopper.ID(branch), Branch: branch}}})
+		a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{ID: lopper.ID(branch), Branch: branch})})
 	}
 	a.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	a.Update(tea.KeyPressMsg{Code: tea.KeyDown})
@@ -304,12 +304,12 @@ func TestNavigationKeepsSelectionVisible(t *testing.T) {
 func TestRowShowsFactsAndPathUnderRepository(t *testing.T) {
 	a := testApp()
 	repo := lopper.Repo{Path: "/home/me/code/app", DefaultBranch: "main"}
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 		ID: "wt", Path: "/home/me/code/app/.claude/worktrees/fix-login-redirect", Branch: "fix/login", Repo: repo,
-	}}})
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{
+	})})
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 		ID: "deps", Path: "/home/me/code/api-deps", Branch: "chore/deps", Repo: lopper.Repo{Path: "/home/me/code/api"},
-	}}})
+	})})
 	inspected(a, "wt", lopper.Facts{Dirty: new(3), UncheckedFiles: new(0), Unpushed: new(2), Merged: new(lopper.NotMerged)})
 
 	a.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
@@ -340,10 +340,10 @@ func TestLongPathsFitTheScreen(t *testing.T) {
 	a := testApp()
 	a.list = newList([]alias{{"/private/tmp", "tmp"}, {"/home/me", "~"}})
 	scratch := "/private/tmp/claude-501/-Users-me-Documents-projects-workspace-cleaner--claude-worktrees-discovery/scratchpad"
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 		ID: "c3", Path: scratch + "/lab/outside/c3", Branch: "c3-dotbare",
 		Repo: lopper.Repo{Path: scratch + "/lab/proj/.bare"},
-	}}})
+	})})
 	a.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
 
 	lines := plainLines(a)
@@ -363,9 +363,9 @@ func TestLongPathsFitTheScreen(t *testing.T) {
 
 func TestRowShowsAllFactsOrCountsTheRest(t *testing.T) {
 	a := testApp()
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 		ID: "wt", Path: "/w/wt", Branch: "fix/login", State: lopper.StateUnconfirmed, Reason: "HEAD is missing",
-	}}})
+	})})
 	inspected(a, "wt", lopper.Facts{Dirty: new(3), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF)})
 
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
@@ -380,9 +380,9 @@ func TestRowShowsAllFactsOrCountsTheRest(t *testing.T) {
 
 func TestNarrowRowShowsUncheckedFilesBeforeMerged(t *testing.T) {
 	a := testApp()
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 		ID: "wt", Path: "/w/wt", Branch: "fix/login",
-	}}})
+	})})
 	inspected(a, "wt", lopper.Facts{Dirty: new(0), UncheckedFiles: new(2), Unpushed: new(0), Merged: new(lopper.MergedFF)})
 	a.Update(tea.WindowSizeMsg{Width: 50, Height: 20})
 	lines := plainLines(a)
@@ -398,10 +398,10 @@ func TestSizeSpinsOnlyWhileBeingMeasured(t *testing.T) {
 	a := testApp()
 	a.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	for _, id := range []string{"measuring", "unmeasurable"} {
-		a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: lopper.ID(id), Branch: id}}})
+		a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{ID: lopper.ID(id), Branch: id})})
 	}
-	a.Update(eventMsg{ev: engine.FactsUpdated{ID: "measuring"}})
-	a.Update(eventMsg{ev: engine.FactsUpdated{ID: "unmeasurable", Final: true}})
+	inspected(a, "measuring", lopper.Facts{})
+	a.Update(eventMsg{ev: engine.Inspected(a.store.byID["unmeasurable"].Worktree(), lopper.Facts{}, true)})
 
 	lines := plainLines(a)
 	if row := strings.TrimRight(lines[lineWith(t, lines, "measuring")], " "); !strings.HasSuffix(row, spinning(a)) {
@@ -416,9 +416,9 @@ func TestNarrowScreenKeepsEveryLineWithinWidth(t *testing.T) {
 	a := testApp()
 	a.Update(tea.WindowSizeMsg{Width: 40, Height: 20})
 	repo := lopper.Repo{Path: "/home/me/code/a-repository-with-a-long-name"}
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 		ID: "wt", Path: repo.Path + "/.claude/worktrees/x", Branch: "feature/a-branch-name-longer-than-the-screen", Repo: repo,
-	}}})
+	})})
 	inspected(a, "wt", lopper.Facts{Dirty: new(3), UncheckedFiles: new(0), Unpushed: new(2), Merged: new(lopper.NotMerged), SizeBytes: new(int64(1_200_000_000))})
 	a.Update(tea.KeyPressMsg{Code: ' '})
 
@@ -463,7 +463,7 @@ func TestHeaderSumsTheSafeSizeAsItArrives(t *testing.T) {
 	a := testApp()
 	a.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	for _, id := range []lopper.ID{"done", "old", "wip"} {
-		a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: id, Path: "/w/" + string(id), Branch: string(id), Repo: lopper.Repo{Path: "/r/app"}}}})
+		a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{ID: id, Path: "/w/" + string(id), Branch: string(id), Repo: lopper.Repo{Path: "/r/app"}})})
 	}
 	inspected(a, "done", clean())
 	inspected(a, "old", clean())

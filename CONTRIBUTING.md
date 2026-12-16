@@ -78,11 +78,12 @@ cmd/lopper        entry point
 internal/
   lopper          core types: Worktree and its State, Facts, Verdict (no dependencies)
   gitx            thin wrapper over the git CLI
-  discovery       where worktrees are, and how much space they take
-  pathx           compares paths by name, for discovery, catalog and engine
+  discovery       scans roots or probes one worktree, and measures size
+  pathx           path comparisons and CWD guard, for discovery, catalog and engine
+  catalog         remembers where earlier scans found repositories
   inspect         facts git reports about a worktree (dirty, unpushed, merged…)
-  verdict         what lopper concludes: whether a worktree is safe to delete, and why
-  engine          scan pipeline, emits events
+  verdict         decides safety, explains it and compares risks across inspections
+  engine          streams or collects scan results, rechecks and removes worktrees
   update          self-update from GitHub releases
   cli             cobra commands; wires everything together, owns the --json format
   tui             Bubble Tea UI: app, list screen, store, theme, keys
@@ -90,7 +91,9 @@ internal/
 
 Dependencies only point downward: `cli`/`tui` → `engine` → stages → `gitx`, and
 the stages and UIs share the types in `lopper`. The UIs reach stages only through
-`engine`, which hands them the facts and the verdict.
+`engine`. The TUI receives successive versions of each `Entry` from `Scan`;
+the CLI gets the final entries in discovery order from `Collect`. Pass the
+entry back for removal rather than rebuilding it from displayed facts.
 [`internal/archtest`](apps/lopper/internal/archtest/arch_test.go) enforces this with the
 tests: every package needs a layer there, and `os/exec`, Charm and cobra are
 allowed only where needed. If it fails, move the code rather than loosening the rule.

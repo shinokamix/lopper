@@ -86,15 +86,19 @@ worktree.
 
 Only when you ask it to. `lopper rm` refuses a worktree that is not safe
 unless you pass `--force`. In the TUI, `d` lists such worktrees under
-"removal may lose work", and confirming removes them anyway. The branch
-is always kept.
+"removal may lose work". Confirmation applies to the worktree and risks
+you saw. If lopper cannot check the index of a tracked or moved worktree,
+the TUI refuses to remove it. The branch is always kept.
 
 ### How does removal work?
 
-lopper checks the worktree again right before removing it, in case it
-changed since the scan. Then it runs `git worktree remove`, which
-deletes the folder and Git's record of it but keeps the branch. There is
-no trash, so the folder is gone for good.
+The TUI and `rm --all-safe` recheck each worktree before removing it, and
+the TUI refuses to remove one whose state or risks changed since the scan.
+An explicit `rm --force <path>` targets the worktree there now.
+
+Stop anything writing to the worktree first. The checks and removal are
+not atomic, and lopper cannot tell if the contents of an already modified
+file changed again. There is no trash, so the folder is gone for good.
 
 ### Where does it look?
 

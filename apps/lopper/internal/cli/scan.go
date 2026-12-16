@@ -40,19 +40,6 @@ type scanFacts struct {
 	Errors         []string          `json:"errors,omitempty"`
 }
 
-func newScanFacts(f lopper.Facts) scanFacts {
-	return scanFacts{
-		Dirty:          f.Dirty,
-		UncheckedFiles: f.UncheckedFiles,
-		Unpushed:       f.Unpushed,
-		Merged:         f.Merged,
-		LastCommit:     f.LastCommit,
-		UpstreamGone:   f.UpstreamGone,
-		SizeBytes:      f.SizeBytes,
-		Errors:         f.Errors,
-	}
-}
-
 func newScanCmd(eng *engine.Engine) *cobra.Command {
 	var asJSON, safeOnly, pathsOnly bool
 	var olderThan age
@@ -65,43 +52,30 @@ func newScanCmd(eng *engine.Engine) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			records := map[lopper.ID]*scanRecord{}
-			var order []lopper.ID
-
-			for ev := range eng.Scan(cmd.Context(), opts) {
-				switch ev := ev.(type) {
-				case engine.WorktreeFound:
-					wt := ev.Worktree
-					records[wt.ID] = &scanRecord{
-						Path: wt.Path, Repo: wt.Repo.Path, Branch: wt.Branch,
-						Locked: wt.Locked, Prunable: wt.State == lopper.StateGone, Orphaned: wt.State == lopper.StateOrphaned,
-						MovedFrom: wt.MovedFrom, Unconfirmed: wt.Reason,
-						branchLabel: wt.BranchName(),
-					}
-					order = append(order, wt.ID)
-				case engine.FactsUpdated:
-					r := records[ev.ID]
-					if r == nil {
-						continue
-					}
-					r.Facts, r.Safe = newScanFacts(ev.Facts), ev.Verdict.Safe
-				case engine.ScanDone:
-					if ev.Err != nil {
-						return ev.Err
-					}
-				}
+			opts.SkipSizes = !asJSON
+			results, err := eng.Collect(cmd.Context(), opts)
+			if err != nil {
+				return err
 			}
 
 			now := time.Now()
-			out := make([]*scanRecord, 0, len(order))
-			for _, id := range order {
-				r := records[id]
-				if safeOnly && !r.Safe {
+			out := make([]scanRecord, 0, len(results))
+			for _, res := range results {
+				if safeOnly && !res.Verdict.Safe {
 					continue
 				}
-				if !cmd.Flags().Changed("older-than") || olderThan.before(r.Facts.LastCommit, now) {
-					out = append(out, r)
+				if cmd.Flags().Changed("older-than") && !olderThan.before(res.Facts.LastCommit, now) {
+					continue
 				}
+				wt := res.Worktree()
+				out = append(out, scanRecord{
+					Path: wt.Path, Repo: wt.Repo.Path, Branch: wt.Branch,
+					Safe: res.Verdict.Safe, Locked: wt.Locked,
+					Prunable: wt.State == lopper.StateGone, Orphaned: wt.State == lopper.StateOrphaned,
+					MovedFrom: wt.MovedFrom, Unconfirmed: wt.Reason,
+					Facts:       scanFacts(res.Facts),
+					branchLabel: wt.BranchName(),
+				})
 			}
 			w := cmd.OutOrStdout()
 			if asJSON {

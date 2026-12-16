@@ -21,13 +21,10 @@ type remover struct {
 	fail  map[lopper.ID]error
 }
 
-func (r *remover) remove(_ context.Context, wt lopper.Worktree, force bool) error {
-	call := string(wt.ID)
-	if force {
-		call += " forced"
-	}
-	r.calls = append(r.calls, call)
-	return r.fail[wt.ID]
+func (r *remover) remove(_ context.Context, selected engine.Entry) error {
+	id := selected.Worktree().ID
+	r.calls = append(r.calls, string(id))
+	return r.fail[id]
 }
 
 func removalApp(t *testing.T) (*app, *remover) {
@@ -39,9 +36,9 @@ func removalApp(t *testing.T) (*app, *remover) {
 }
 
 func found(a *app, id string, size int64, f lopper.Facts) {
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 		ID: lopper.ID(id), Path: "/r/" + id, Branch: id, Repo: lopper.Repo{Path: "/r"},
-	}}})
+	})})
 	f.SizeBytes = &size
 	inspected(a, lopper.ID(id), f)
 }
@@ -70,7 +67,7 @@ func TestRemoveAsksOnceThenRemovesSelected(t *testing.T) {
 	}
 
 	settle(a, press(a, tea.KeyEnter))
-	if want := []string{"clean", "wip forced"}; !slices.Equal(rm.calls, want) {
+	if want := []string{"clean", "wip"}; !slices.Equal(rm.calls, want) {
 		t.Errorf("removed %v, want %v", rm.calls, want)
 	}
 	if v := view(a); !strings.Contains(v, "2 worktrees removed · 3.0 GB") || strings.Contains(v, "freed") ||
@@ -100,7 +97,7 @@ func TestRemoveCursorRowKeepsOneThatGotWork(t *testing.T) {
 	press(a, 'd')
 	settle(a, press(a, tea.KeyEnter))
 	if want := []string{"busy"}; !slices.Equal(rm.calls, want) {
-		t.Errorf("removed %v, want only the row under the cursor, not forced: %v", rm.calls, want)
+		t.Errorf("removed %v, want only the row under the cursor: %v", rm.calls, want)
 	}
 	if v := view(a); !strings.Contains(v, "nothing removed") || !strings.Contains(v, "1 not removed") ||
 		!strings.Contains(v, "busy  not safe anymore: 1 uncommitted") || strings.Contains(v, "merged") {
@@ -114,7 +111,7 @@ func TestRemoveCursorRowKeepsOneThatGotWork(t *testing.T) {
 
 func TestConfirmationFollowsScanUntilConfirmed(t *testing.T) {
 	a, rm := removalApp(t)
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: "wt", Path: "/r/wt", Branch: "wt", Repo: lopper.Repo{Path: "/r"}}}})
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{ID: "wt", Path: "/r/wt", Branch: "wt", Repo: lopper.Repo{Path: "/r"}})})
 	inspected(a, "wt", clean())
 	press(a, 'd')
 	if v := view(a); strings.Contains(v, "removal may lose work") {
@@ -128,14 +125,14 @@ func TestConfirmationFollowsScanUntilConfirmed(t *testing.T) {
 		t.Errorf("confirmation does not show the size and work that arrived:\n%s", strings.Join(lines, "\n"))
 	}
 	settle(a, press(a, tea.KeyEnter))
-	if want := []string{"wt forced"}; !slices.Equal(rm.calls, want) {
+	if want := []string{"wt"}; !slices.Equal(rm.calls, want) {
 		t.Errorf("removed %v, want %v: it was shown holding work when confirmed", rm.calls, want)
 	}
 }
 
 func TestConfirmationWaitsForChecks(t *testing.T) {
 	a, rm := removalApp(t)
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: "wt", Path: "/r/wt", Branch: "wt", Repo: lopper.Repo{Path: "/r"}}}})
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{ID: "wt", Path: "/r/wt", Branch: "wt", Repo: lopper.Repo{Path: "/r"}})})
 	press(a, 'd')
 	press(a, tea.KeyEnter)
 	lines := plainLines(a)
@@ -191,18 +188,24 @@ func TestRemovalShowsWhichOneAndForHowLong(t *testing.T) {
 func TestRemovalNamesNoSizeItDoesNotKnow(t *testing.T) {
 	a, rm := removalApp(t)
 	found(a, "known", 1_000_000, clean())
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: "new", Path: "/r/new", Branch: "new", Repo: lopper.Repo{Path: "/r"}}}})
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{ID: "new", Path: "/r/new", Branch: "new", Repo: lopper.Repo{Path: "/r"}})})
 	inspected(a, "new", clean())
 	press(a, ' ')
 	press(a, ' ')
 
 	press(a, 'd')
 	removing := press(a, tea.KeyEnter)
+	late := engine.Inspected(a.store.byID["new"].Worktree(), lopper.Facts{SizeBytes: new(int64(2_000_000))}, true)
+	a.Update(eventMsg{ev: late})
 	lines := plainLines(a)
 	if head := lines[lineWith(t, lines, "Removing")]; strings.Contains(head, "·") {
 		t.Errorf("header names a size while one worktree was never measured: %q", head)
 	}
 	settle(a, removing)
+	a.Update(eventMsg{ev: late})
+	if a.store.byID["new"] != nil {
+		t.Fatal("late size restored a removed worktree")
+	}
 	if want := []string{"known", "new"}; !slices.Equal(rm.calls, want) {
 		t.Errorf("removed %v, want %v", rm.calls, want)
 	}
@@ -214,9 +217,9 @@ func TestRemovalNamesNoSizeItDoesNotKnow(t *testing.T) {
 func TestConfirmationNamesRepositories(t *testing.T) {
 	a, _ := removalApp(t)
 	for _, repo := range []string{"app", "api"} {
-		a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{
+		a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 			ID: lopper.ID(repo), Path: "/code/" + repo + "-fix", Branch: "fix", Repo: lopper.Repo{Path: "/code/" + repo},
-		}}})
+		})})
 		inspected(a, lopper.ID(repo), clean())
 	}
 	press(a, ' ')
@@ -369,12 +372,12 @@ func TestScanAgainDropsOldScan(t *testing.T) {
 	settle(a, press(a, tea.KeyEnter))
 
 	press(a, tea.KeyEnter)
-	a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: "late", Branch: "late"}}})
+	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{ID: "late", Branch: "late"})})
 	v := view(a)
 	if scans != 1 || strings.Contains(v, "kept") || strings.Contains(v, "late") {
 		t.Errorf("scan again (%d scans) did not start over from an empty list:\n%s", scans, v)
 	}
-	a.Update(eventMsg{gen: a.gen, ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: "new", Branch: "new"}}})
+	a.Update(eventMsg{gen: a.gen, ev: engine.Pending(lopper.Worktree{ID: "new", Branch: "new"})})
 	if v := view(a); !strings.Contains(v, "new") {
 		t.Errorf("list does not show the new scan:\n%s", v)
 	}

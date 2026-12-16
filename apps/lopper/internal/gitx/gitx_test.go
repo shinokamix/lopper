@@ -174,7 +174,7 @@ func TestRemoveWorktreeIgnoresRepoCommands(t *testing.T) {
 			}
 
 			staleStat(t, filepath.Join(wt, "a.txt"), time.Unix(2e9, 0))
-			if err := RemoveWorktree(t.Context(), Exec{}, repo, wt, false); err != nil {
+			if err := RemoveWorktree(t.Context(), Exec{}, repo, wt, ForceNone); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := os.Stat(marker); err == nil {

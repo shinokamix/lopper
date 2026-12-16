@@ -139,17 +139,25 @@ const commands: [string, string][] = [
         <p>
           Only when you ask it to. <code>lopper rm</code> refuses a worktree
           that is not safe unless you pass <code>--force</code>. In the TUI,{" "}
-          <code>d</code> lists such worktrees under "removal may lose work", and
-          confirming removes them anyway. The branch is always kept.
+          <code>d</code> lists such worktrees under "removal may lose work".
+          Confirmation applies to the worktree and risks you saw. If lopper
+          cannot check the index of a tracked or moved worktree, the TUI refuses
+          to remove it. The branch is always kept.
         </p>
       </details>
       <details name="faq">
         <summary>How does removal work?</summary>
         <p>
-          lopper checks the worktree again right before removing it, in case it
-          changed since the scan. Then it runs <code>git worktree remove</code>,
-          which deletes the folder and Git's record of it but keeps the branch.
-          There is no trash, so the folder is gone for good.
+          The TUI and <code>rm --all-safe</code> recheck each worktree before
+          removing it, and the TUI refuses to remove one whose state or risks
+          changed since the scan. An explicit{" "}
+          <code>rm --force &lt;path&gt;</code> targets the worktree there now.
+        </p>
+        <p>
+          Stop anything writing to the worktree first. The checks and removal
+          are not atomic, and lopper cannot tell if the contents of an already
+          modified file changed again. There is no trash, so the folder is gone
+          for good.
         </p>
       </details>
       <details name="faq">

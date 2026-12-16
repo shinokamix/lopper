@@ -156,6 +156,17 @@ func LookupGone(ctx context.Context, git gitx.Runner, repo, path string) (lopper
 	return result, nil
 }
 
+// NestedRepos counts entries named .git (in any case) below the top level of
+// path without following symlinks.
+func NestedRepos(ctx context.Context, path string) (int, error) {
+	sizes := NewSizes()
+	sizes.SkipBytes = true
+	newWalker(ctx, sizes, nil, nil).measure([]string{path})
+	sizes.end()
+	_, nested, err := sizes.Wait(ctx, path)
+	return nested, err
+}
+
 type classifier struct {
 	mu         sync.Mutex
 	listed     map[string]bool

@@ -166,8 +166,8 @@ func searchApp() *app {
 		facts    lopper.Facts
 	}{
 		{"feature/login", "/r/app", clean()},
-		{"fix/typo", "/r/app", lopper.Facts{Dirty: new(3), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.NotMerged)}},
-		{"chore/deps", "/r/api", lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(2), Merged: new(lopper.NotMerged)}},
+		{"fix/typo", "/r/app", lopper.Facts{Dirty: new(3), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.NotMerged), NestedRepos: new(0)}},
+		{"chore/deps", "/r/api", lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(2), Merged: new(lopper.NotMerged), NestedRepos: new(0)}},
 	} {
 		a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 			ID: lopper.ID(wt.id), Path: "/w/" + wt.id, Branch: wt.id, Repo: lopper.Repo{Path: wt.repo},
@@ -310,7 +310,7 @@ func TestRowShowsFactsAndPathUnderRepository(t *testing.T) {
 	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 		ID: "deps", Path: "/home/me/code/api-deps", Branch: "chore/deps", Repo: lopper.Repo{Path: "/home/me/code/api"},
 	})})
-	inspected(a, "wt", lopper.Facts{Dirty: new(3), UncheckedFiles: new(0), Unpushed: new(2), Merged: new(lopper.NotMerged)})
+	inspected(a, "wt", lopper.Facts{Dirty: new(3), UncheckedFiles: new(0), Unpushed: new(2), Merged: new(lopper.NotMerged), NestedRepos: new(0)})
 
 	a.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	lines := plainLines(a)
@@ -366,7 +366,7 @@ func TestRowShowsAllFactsOrCountsTheRest(t *testing.T) {
 	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 		ID: "wt", Path: "/w/wt", Branch: "fix/login", State: lopper.StateUnconfirmed, Reason: "HEAD is missing",
 	})})
-	inspected(a, "wt", lopper.Facts{Dirty: new(3), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF)})
+	inspected(a, "wt", lopper.Facts{Dirty: new(3), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF), NestedRepos: new(0)})
 
 	a.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
 	if row := plainLines(a)[lineWith(t, plainLines(a), "fix/login")]; !strings.Contains(row, "3 uncommitted · not confirmed by git · merged") {
@@ -383,7 +383,7 @@ func TestNarrowRowShowsUncheckedFilesBeforeMerged(t *testing.T) {
 	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 		ID: "wt", Path: "/w/wt", Branch: "fix/login",
 	})})
-	inspected(a, "wt", lopper.Facts{Dirty: new(0), UncheckedFiles: new(2), Unpushed: new(0), Merged: new(lopper.MergedFF)})
+	inspected(a, "wt", lopper.Facts{Dirty: new(0), UncheckedFiles: new(2), Unpushed: new(0), Merged: new(lopper.MergedFF), NestedRepos: new(0)})
 	a.Update(tea.WindowSizeMsg{Width: 50, Height: 20})
 	lines := plainLines(a)
 	line := lines[lineWith(t, lines, "fix/login")]
@@ -419,7 +419,7 @@ func TestNarrowScreenKeepsEveryLineWithinWidth(t *testing.T) {
 	a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{
 		ID: "wt", Path: repo.Path + "/.claude/worktrees/x", Branch: "feature/a-branch-name-longer-than-the-screen", Repo: repo,
 	})})
-	inspected(a, "wt", lopper.Facts{Dirty: new(3), UncheckedFiles: new(0), Unpushed: new(2), Merged: new(lopper.NotMerged), SizeBytes: new(int64(1_200_000_000))})
+	inspected(a, "wt", lopper.Facts{Dirty: new(3), UncheckedFiles: new(0), Unpushed: new(2), Merged: new(lopper.NotMerged), SizeBytes: new(int64(1_200_000_000)), NestedRepos: new(0)})
 	a.Update(tea.KeyPressMsg{Code: ' '})
 
 	lines := plainLines(a)
@@ -438,7 +438,7 @@ func TestASelectsTheSafeRowsShownAndAgainClears(t *testing.T) {
 	a.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	found(a, "done", 0, clean())
 	found(a, "old", 0, clean())
-	found(a, "wip", 0, lopper.Facts{Dirty: new(1), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF)})
+	found(a, "wip", 0, lopper.Facts{Dirty: new(1), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF), NestedRepos: new(0)})
 
 	typeText(a, "/done")
 	press(a, tea.KeyEnter)
@@ -476,7 +476,7 @@ func TestHeaderSumsTheSafeSizeAsItArrives(t *testing.T) {
 		inspected(a, id, f)
 	}
 	measured("done", clean(), 1_500_000_000)
-	measured("wip", lopper.Facts{Dirty: new(1), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF)}, 9_000_000_000)
+	measured("wip", lopper.Facts{Dirty: new(1), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF), NestedRepos: new(0)}, 9_000_000_000)
 	if h := plainLines(a)[1]; !strings.HasSuffix(strings.TrimSpace(h), "1.5 GB safe to free") {
 		t.Errorf("header does not end with the size of done alone: %q", h)
 	}

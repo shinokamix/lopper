@@ -75,8 +75,8 @@ type Options struct {
 	// Remember, if set, receives the places where a complete scan met
 	// repositories, for a later scan's Known.
 	Remember func(places []string)
-	// SkipSizes skips measuring disk usage. Each worktree then receives a
-	// single inspected entry with nil SizeBytes.
+	// SkipSizes skips statting regular files for disk usage, leaving SizeBytes
+	// nil while still checking for nested repositories.
 	SkipSizes bool
 }
 
@@ -131,34 +131,34 @@ func (e *Engine) Collect(ctx context.Context, opts Options) ([]Entry, error) {
 }
 
 // Scan starts a scan and returns its events. Each pending entry precedes its
-// inspected and final versions. ScanDone comes last, then the
-// channel closes. Cancelling ctx stops the scan early. The channel still
-// closes, but ScanDone may be dropped if nobody reads.
+// final inspected version. ScanDone comes last, then the channel closes.
+// Cancelling ctx stops the scan early. The channel still closes, but ScanDone
+// may be dropped if nobody reads.
 func (e *Engine) Scan(ctx context.Context, opts Options) <-chan Event {
 	events := make(chan Event, 256)
 	found := make(chan lopper.Worktree, 256)
 	insp := inspect.Inspector{Git: e.git}
 	listers, n := budget(opts.Concurrency)
-	var sizes *discovery.Sizes
-	if !opts.SkipSizes {
-		sizes = discovery.NewSizes()
-	}
+	sizes := discovery.NewSizes()
+	sizes.SkipBytes = opts.SkipSizes
 
 	var workers, sizing sync.WaitGroup
 	inspectOne := func(wt lopper.Worktree) {
 		facts := insp.Quick(ctx, wt)
-		update := Inspected(wt, facts, sizes == nil)
-		if !send[Event](ctx, events, update) || sizes == nil {
-			return
-		}
 		sizing.Go(func() {
-			if size, err := sizes.Wait(ctx, wt.Path); err != nil {
-				update.Facts.Errors = append(slices.Clip(facts.Errors), "could not measure size: "+err.Error())
+			if size, nested, err := sizes.Wait(ctx, wt.Path); err != nil {
+				what := "measure size"
+				if opts.SkipSizes {
+					what = "check nested repositories"
+				}
+				facts.Errors = append(slices.Clip(facts.Errors), "could not "+what+": "+err.Error())
 			} else {
-				update.Facts.SizeBytes = &size
+				if !opts.SkipSizes {
+					facts.SizeBytes = &size
+				}
+				facts.NestedRepos = &nested
 			}
-			update.stage = complete
-			send[Event](ctx, events, update)
+			send[Event](ctx, events, Inspected(wt, facts, true))
 		})
 	}
 	for range n {

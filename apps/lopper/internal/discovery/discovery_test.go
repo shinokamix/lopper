@@ -376,13 +376,16 @@ func TestScanFindsWorktreesInsideMeasuredOnes(t *testing.T) {
 		}
 	}
 	nestedSize := 10 + fileLen(t, filepath.Join(nested, ".git"))
-	for path, want := range map[string]int64{
-		wt:     100 + fileLen(t, filepath.Join(wt, ".git")) + nestedSize,
-		nested: nestedSize,
-		behind: fileLen(t, filepath.Join(behind, ".git")),
+	for path, want := range map[string]struct {
+		size   int64
+		nested int
+	}{
+		wt:     {100 + fileLen(t, filepath.Join(wt, ".git")) + nestedSize, 1},
+		nested: {nestedSize, 0},
+		behind: {fileLen(t, filepath.Join(behind, ".git")), 0},
 	} {
-		if got, err := sizes.Wait(t.Context(), path); err != nil || got != want {
-			t.Errorf("size of %s: %d, %v, want %d", path, got, err, want)
+		if gotSize, gotNested, err := sizes.Wait(t.Context(), path); err != nil || gotSize != want.size || gotNested != want.nested {
+			t.Errorf("measure %s: (%d, %d, %v), want (%d, %d, nil)", path, gotSize, gotNested, err, want.size, want.nested)
 		}
 	}
 }
@@ -426,7 +429,7 @@ func TestScanSizesAWorktreeWhoseSubdirectoryIsAnEarlierRoot(t *testing.T) {
 	sizes := NewSizes()
 	scan(t, &fakeGit{lists: map[string][]string{repo: {wt}}}, Options{Roots: []string{filepath.Join(wt, "sub"), root}, Sizes: sizes})
 	want := 600 + fileLen(t, filepath.Join(wt, ".git"))
-	if got, err := sizes.Wait(t.Context(), wt); err != nil || got != want {
+	if got, _, err := sizes.Wait(t.Context(), wt); err != nil || got != want {
 		t.Errorf("size of %s: %d, %v, want %d", wt, got, err, want)
 	}
 }
@@ -444,10 +447,10 @@ func TestScanMeasuresWorktreesOutsideItsRoots(t *testing.T) {
 	sizes := NewSizes()
 	scan(t, &fakeGit{lists: map[string][]string{repo: {wt, missing}}}, Options{Roots: []string{root}, Sizes: sizes})
 	want := 120 + fileLen(t, filepath.Join(wt, ".git"))
-	if got, err := sizes.Wait(t.Context(), wt); err != nil || got != want {
+	if got, _, err := sizes.Wait(t.Context(), wt); err != nil || got != want {
 		t.Errorf("size of %s: %d, %v, want %d", wt, got, err, want)
 	}
-	if got, err := sizes.Wait(t.Context(), missing); !errors.Is(err, fs.ErrNotExist) {
+	if got, _, err := sizes.Wait(t.Context(), missing); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("size of %s: %d, %v, want a not-exist error", missing, got, err)
 	}
 }
@@ -474,10 +477,10 @@ func TestScanMeasuresWhatItCanRead(t *testing.T) {
 	sizes := NewSizes()
 	scan(t, &fakeGit{lists: map[string][]string{repo: {readable, unreadable}}}, Options{Roots: []string{root}, Sizes: sizes})
 	want := 100 + fileLen(t, filepath.Join(readable, ".git"))
-	if got, err := sizes.Wait(t.Context(), readable); err != nil || got != want {
+	if got, _, err := sizes.Wait(t.Context(), readable); err != nil || got != want {
 		t.Errorf("size of %s: %d, %v, want %d without the unreadable directory", readable, got, err, want)
 	}
-	if got, err := sizes.Wait(t.Context(), unreadable); !errors.Is(err, fs.ErrPermission) {
+	if got, _, err := sizes.Wait(t.Context(), unreadable); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("size of %s: %d, %v, want a permission error", unreadable, got, err)
 	}
 }
@@ -498,7 +501,7 @@ func TestScanMeasuresAWorktreeBeforeItEnds(t *testing.T) {
 			measured.Do(func() {
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				defer cancel()
-				_, waited = sizes.Wait(ctx, wt)
+				_, _, waited = sizes.Wait(ctx, wt)
 			})
 		}
 	}}
@@ -523,7 +526,7 @@ func TestScanMeasuresOutsideWorktreeWhenLaterRootFails(t *testing.T) {
 		t.Fatal("Scan returned nil, want error for missing second root")
 	}
 	want := 100 + fileLen(t, filepath.Join(wt, ".git"))
-	if got, serr := sizes.Wait(t.Context(), wt); serr != nil || got != want {
+	if got, _, serr := sizes.Wait(t.Context(), wt); serr != nil || got != want {
 		t.Errorf("size of %s: %d, %v, want %d", wt, got, serr, want)
 	}
 }
@@ -566,7 +569,7 @@ func TestScanDoesNotSizeSubmoduleOrSeparateGitDir(t *testing.T) {
 	sizes := NewSizes()
 	scan(t, &fakeGit{}, Options{Roots: []string{root}, Sizes: sizes})
 	for _, dir := range []string{sub, sep} {
-		if got, err := sizes.Wait(t.Context(), dir); !errors.Is(err, errNotMeasured) {
+		if got, _, err := sizes.Wait(t.Context(), dir); !errors.Is(err, errNotMeasured) {
 			t.Errorf("size of %s: %d, %v, want unmeasured", dir, got, err)
 		}
 	}

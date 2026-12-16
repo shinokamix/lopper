@@ -69,7 +69,7 @@ func statusLine(lines []string) string {
 }
 
 func clean() lopper.Facts {
-	return lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF)}
+	return lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF), NestedRepos: new(0)}
 }
 
 func inspected(a *app, id lopper.ID, f lopper.Facts) {

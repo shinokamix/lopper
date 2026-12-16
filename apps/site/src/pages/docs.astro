@@ -60,6 +60,11 @@ const fields = {
       "Total size of regular files in bytes. Zero for a missing folder.",
     ],
     [
+      "nested_repos",
+      "integer?",
+      "Number of nested .git entries inside the folder. Zero when none.",
+    ],
+    [
       "errors",
       "string[]?",
       "One message per failed check. Omitted if no check failed.",
@@ -80,7 +85,8 @@ const example = `[
       "merged": "content",
       "last_commit": "2026-10-28T14:03:11Z",
       "upstream_gone": false,
-      "size_bytes": 482113536
+      "size_bytes": 482113536,
+      "nested_repos": 0
     }
   }
 ]`;
@@ -155,6 +161,27 @@ const example = `[
           The commit is on neither the base nor a remote branch. Run{" "}
           <code>git push</code>, or <code>git fetch</code> if you pushed
           elsewhere.
+        </div>
+      </details>
+      <details id="contains-another-repository">
+        <summary>
+          <strong>contains another repository</strong>
+          <span>Another worktree or repository sits inside this folder.</span>
+        </summary>
+        <div>
+          <p>
+            A folder inside this worktree holds another worktree or repository,
+            often under an ignored folder. Deleting this worktree deletes it
+            too, with any work it holds, and Git does not stop it. A bare
+            repository is not detected.
+          </p>
+          <p>
+            <code>lopper rm &lt;inner&gt;</code> removes an inner worktree
+            first, and <code>git worktree move</code> in its repository moves it
+            out. Move an inner repository out by hand. A dependency or submodule
+            checkout counts too: delete its build folder or remove the submodule
+            first.
+          </p>
         </div>
       </details>
       <details id="not-merged">
@@ -383,7 +410,7 @@ const example = `[
 
   summary {
     display: grid;
-    grid-template-columns: 1ch 22ch 1fr;
+    grid-template-columns: 1ch 27ch 1fr;
     row-gap: 0;
   }
 

@@ -54,7 +54,7 @@ func (e *Engine) ForceRemove(ctx context.Context, path string) error {
 	return e.execute(ctx, wt, gitx.ForceLocked)
 }
 
-// RemoveConfirmed rechecks the version the user confirmed, without waiting for size.
+// RemoveConfirmed rechecks the version the user confirmed.
 func (e *Engine) RemoveConfirmed(ctx context.Context, seen Entry) error {
 	if !seen.Checked() {
 		return ErrChanged
@@ -88,10 +88,19 @@ func sameWorktree(seen, now lopper.Worktree) bool {
 }
 
 func (e *Engine) checkAndRemove(ctx context.Context, wt lopper.Worktree, risk *verdict.Risk) error {
+	var nested int
+	if wt.State != lopper.StateGone {
+		var err error
+		nested, err = discovery.NestedRepos(ctx, wt.Path)
+		if err != nil {
+			return err
+		}
+	}
 	facts := (inspect.Inspector{Git: e.git}).Quick(ctx, wt)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	facts.NestedRepos = &nested
 	force := gitx.ForceNone
 	if decision := verdict.Of(wt, facts); !decision.Safe {
 		if risk == nil || !verdict.CanConfirm(wt, facts) {

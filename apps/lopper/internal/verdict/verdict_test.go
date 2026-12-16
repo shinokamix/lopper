@@ -17,7 +17,7 @@ func TestSafe(t *testing.T) {
 	moved.State, moved.MovedFrom = lopper.StateMoved, "/old/wt"
 	unconfirmed := repo
 	unconfirmed.State, unconfirmed.Reason = lopper.StateUnconfirmed, "git worktree list failed"
-	clean := lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF)}
+	clean := lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF), NestedRepos: new(0)}
 
 	cases := []struct {
 		name  string
@@ -26,24 +26,26 @@ func TestSafe(t *testing.T) {
 		want  bool
 	}{
 		{"merged and clean", repo, clean, true},
-		{"index flags hide files", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(2), Unpushed: new(0), Merged: new(lopper.MergedFF)}, false},
-		{"index flags unknown", repo, lopper.Facts{Dirty: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF)}, false},
-		{"squash merged, local commits only", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(3), Merged: new(lopper.MergedSquash)}, true},
-		{"merged but dirty", repo, lopper.Facts{Dirty: new(2), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF)}, false},
-		{"unmerged and unpushed", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(1), Merged: new(lopper.NotMerged)}, false},
-		{"unmerged but pushed", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.NotMerged)}, false},
-		{"unmerged, pushed, upstream branch gone", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.NotMerged), UpstreamGone: new(true)}, false},
-		{"dirty, upstream branch gone", repo, lopper.Facts{Dirty: new(1), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.NotMerged), UpstreamGone: new(true)}, false},
-		{"merged, clean, upstream branch gone", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF), UpstreamGone: new(true)}, true},
+		{"index flags hide files", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(2), Unpushed: new(0), Merged: new(lopper.MergedFF), NestedRepos: new(0)}, false},
+		{"index flags unknown", repo, lopper.Facts{Dirty: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF), NestedRepos: new(0)}, false},
+		{"squash merged, local commits only", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(3), Merged: new(lopper.MergedSquash), NestedRepos: new(0)}, true},
+		{"merged but dirty", repo, lopper.Facts{Dirty: new(2), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF), NestedRepos: new(0)}, false},
+		{"unmerged and unpushed", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(1), Merged: new(lopper.NotMerged), NestedRepos: new(0)}, false},
+		{"unmerged but pushed", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.NotMerged), NestedRepos: new(0)}, false},
+		{"unmerged, pushed, upstream branch gone", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.NotMerged), UpstreamGone: new(true), NestedRepos: new(0)}, false},
+		{"dirty, upstream branch gone", repo, lopper.Facts{Dirty: new(1), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.NotMerged), UpstreamGone: new(true), NestedRepos: new(0)}, false},
+		{"merged, clean, upstream branch gone", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF), UpstreamGone: new(true), NestedRepos: new(0)}, true},
+		{"merged and clean, contains another repository", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF), NestedRepos: new(1)}, false},
+		{"nested repos unknown", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF)}, false},
 		{"locked", locked, clean, false},
 		{"folder gone", lopper.Worktree{State: lopper.StateGone}, lopper.Facts{}, true},
 		{"folder gone but locked", lockedGone, lopper.Facts{}, false},
 		{"moved, merged and clean", moved, clean, false},
 		{"unconfirmed, merged and clean", unconfirmed, clean, false},
 		{"orphaned", lopper.Worktree{State: lopper.StateOrphaned}, lopper.Facts{SizeBytes: new(int64(4096))}, false},
-		{"status failed but merged", repo, lopper.Facts{UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF), Errors: []string{"could not read status: boom"}}, false},
-		{"unpushed unknown but merged", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Merged: new(lopper.MergedFF)}, false},
-		{"no base branch", noBase, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0)}, false},
+		{"status failed but merged", repo, lopper.Facts{UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF), NestedRepos: new(0), Errors: []string{"could not read status: boom"}}, false},
+		{"unpushed unknown but merged", repo, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Merged: new(lopper.MergedFF), NestedRepos: new(0)}, false},
+		{"no base branch", noBase, lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), NestedRepos: new(0)}, false},
 		{"nothing known", repo, lopper.Facts{}, false},
 	}
 	for _, tc := range cases {
@@ -68,7 +70,7 @@ func TestNotesCountUnpushedOnlyUntilMerged(t *testing.T) {
 		{lopper.MergedSquash, []lopper.Note{{Text: "merged", Kind: lopper.NoteMerged}}},
 		{lopper.NotMerged, []lopper.Note{{Text: "3 unpushed", Kind: lopper.NoteWork, Blocks: true}, {Text: "not merged", Kind: lopper.NotePlain, Blocks: true}}},
 	} {
-		f := lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(3), Merged: new(tc.merged)}
+		f := lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(3), Merged: new(tc.merged), NestedRepos: new(0)}
 		if got := Of(repo, f).Notes; !slices.Equal(got, tc.want) {
 			t.Errorf("Notes with 3 local commits, merged %s = %v, want %v", tc.merged, got, tc.want)
 		}
@@ -76,7 +78,7 @@ func TestNotesCountUnpushedOnlyUntilMerged(t *testing.T) {
 }
 
 func TestNoBaseBranchIsNotAFailedCheck(t *testing.T) {
-	f := lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0)}
+	f := lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), NestedRepos: new(0)}
 	want := []lopper.Note{{Text: "no base branch", Kind: lopper.NotePlain, Blocks: true}}
 	if got := Of(lopper.Worktree{}, f).Notes; !slices.Equal(got, want) {
 		t.Errorf("Notes without a base branch = %v, want %v", got, want)
@@ -85,12 +87,24 @@ func TestNoBaseBranchIsNotAFailedCheck(t *testing.T) {
 
 func TestRemoteBranchGoneIsANoteThatDoesNotBlock(t *testing.T) {
 	repo := lopper.Worktree{Repo: lopper.Repo{DefaultBranch: "main"}}
-	f := lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.NotMerged), UpstreamGone: new(true)}
+	f := lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.NotMerged), UpstreamGone: new(true), NestedRepos: new(0)}
 	want := []lopper.Note{
 		{Text: "not merged", Kind: lopper.NotePlain, Blocks: true},
 		{Text: "upstream branch gone", Kind: lopper.NotePlain},
 	}
 	if got := Of(repo, f).Notes; !slices.Equal(got, want) {
 		t.Errorf("Notes of a pushed, unmerged branch whose remote is gone = %v, want %v", got, want)
+	}
+}
+
+func TestNestedRepoNoteBlocksBeforeMerged(t *testing.T) {
+	repo := lopper.Worktree{Repo: lopper.Repo{DefaultBranch: "main"}}
+	f := lopper.Facts{Dirty: new(0), UncheckedFiles: new(0), Unpushed: new(0), Merged: new(lopper.MergedFF), NestedRepos: new(2)}
+	want := []lopper.Note{
+		{Text: "contains another repository", Kind: lopper.NoteWork, Blocks: true},
+		{Text: "merged", Kind: lopper.NoteMerged},
+	}
+	if got := Of(repo, f).Notes; !slices.Equal(got, want) {
+		t.Errorf("Notes with nested repos = %v, want %v", got, want)
 	}
 }

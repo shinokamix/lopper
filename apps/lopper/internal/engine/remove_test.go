@@ -47,17 +47,22 @@ func scanned(t *testing.T, root string) Entry {
 }
 
 func TestRemoveForgetsGoneWorktree(t *testing.T) {
-	repo, wt := gitRepo(t)
-	if err := os.RemoveAll(wt); err != nil {
-		t.Fatal(err)
-	}
+	for _, locked := range []bool{false, true} {
+		repo, wt := gitRepo(t)
+		if locked {
+			git(t, repo, "worktree", "lock", wt)
+		}
+		if err := os.RemoveAll(wt); err != nil {
+			t.Fatal(err)
+		}
 
-	gone := scanned(t, repo)
-	if err := New().RemoveConfirmed(t.Context(), gone); err != nil {
-		t.Fatalf("Remove of a gone worktree: %v", err)
-	}
-	if list := git(t, repo, "worktree", "list", "--porcelain"); strings.Contains(list, "refs/heads/work") {
-		t.Errorf("git still lists the worktree:\n%s", list)
+		gone := scanned(t, repo)
+		if err := New().RemoveConfirmed(t.Context(), gone); err != nil {
+			t.Fatalf("Remove of a gone worktree (locked=%t): %v", locked, err)
+		}
+		if list := git(t, repo, "worktree", "list", "--porcelain"); strings.Contains(list, "refs/heads/work") {
+			t.Errorf("git still lists the worktree (locked=%t):\n%s", locked, list)
+		}
 	}
 }
 
@@ -249,6 +254,27 @@ func TestSelectionCannotGainPermission(t *testing.T) {
 	}
 	if err := eng.RemoveConfirmed(t.Context(), scanned(t, path)); err != nil {
 		t.Fatalf("confirmed locked and dirty: %v", err)
+	}
+}
+
+func TestConfirmedSelectionRefusesLateNestedRepo(t *testing.T) {
+	_, path := gitRepo(t)
+	if err := os.WriteFile(filepath.Join(path, ".gitignore"), []byte(".tmp/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, path, "add", ".gitignore")
+	git(t, path, "commit", "-qm", "ignore tmp")
+	seen := scanned(t, path)
+	nested := filepath.Join(path, ".tmp", "inner")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, path, "init", "-q", nested)
+	if err := New().RemoveConfirmed(t.Context(), seen); !errors.Is(err, ErrChanged) {
+		t.Fatalf("late nested repo = %v, want ErrChanged", err)
+	}
+	if _, err := os.Stat(filepath.Join(nested, ".git")); err != nil {
+		t.Fatalf("nested repo lost: %v", err)
 	}
 }
 

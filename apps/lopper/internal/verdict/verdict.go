@@ -29,7 +29,8 @@ func safe(wt lopper.Worktree, f lopper.Facts) bool {
 		return f.Dirty != nil && *f.Dirty == 0 &&
 			f.UncheckedFiles != nil && *f.UncheckedFiles == 0 &&
 			f.Unpushed != nil &&
-			f.Merged != nil && *f.Merged != lopper.NotMerged
+			f.Merged != nil && *f.Merged != lopper.NotMerged &&
+			f.NestedRepos != nil && *f.NestedRepos == 0
 	case lopper.StateOrphaned, lopper.StateMoved, lopper.StateUnconfirmed:
 	}
 	return false
@@ -58,6 +59,9 @@ func notes(wt lopper.Worktree, f lopper.Facts) []lopper.Note {
 	if f.Unpushed != nil && *f.Unpushed > 0 && !merged {
 		add(lopper.NoteWork, true, "%d unpushed", *f.Unpushed)
 	}
+	if f.NestedRepos != nil && *f.NestedRepos > 0 {
+		add(lopper.NoteWork, true, "contains another repository")
+	}
 	inspected := true
 	switch wt.State {
 	case lopper.StateTracked:
@@ -73,7 +77,7 @@ func notes(wt lopper.Worktree, f lopper.Facts) []lopper.Note {
 		add(lopper.NotePlain, true, "not confirmed by git")
 	}
 	noBase := f.Merged == nil && wt.Repo.DefaultBranch == ""
-	if inspected && (f.Dirty == nil || f.UncheckedFiles == nil || f.Unpushed == nil || f.Merged == nil && !noBase) {
+	if inspected && (f.Dirty == nil || f.UncheckedFiles == nil || f.Unpushed == nil || f.NestedRepos == nil || f.Merged == nil && !noBase) {
 		add(lopper.NotePlain, true, "couldn't check")
 	}
 	switch {
@@ -92,8 +96,8 @@ func notes(wt lopper.Worktree, f lopper.Facts) []lopper.Note {
 
 // Risk captures the work at stake independently of mutable display facts.
 type Risk struct {
-	dirty, unchecked, unpushed int
-	merged                     lopper.MergeKind
+	dirty, unchecked, unpushed, nested int
+	merged                             lopper.MergeKind
 }
 
 func Risks(facts lopper.Facts) Risk {
@@ -103,7 +107,12 @@ func Risks(facts lopper.Facts) Risk {
 		}
 		return *value
 	}
-	seen := Risk{dirty: count(facts.Dirty), unchecked: count(facts.UncheckedFiles), unpushed: count(facts.Unpushed)}
+	seen := Risk{
+		dirty:     count(facts.Dirty),
+		unchecked: count(facts.UncheckedFiles),
+		unpushed:  count(facts.Unpushed),
+		nested:    count(facts.NestedRepos),
+	}
 	if facts.Merged != nil {
 		seen.merged = *facts.Merged
 	}

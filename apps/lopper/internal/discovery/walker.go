@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -56,6 +57,7 @@ type owner struct {
 	dir    string
 	parent *owner
 	size   atomic.Int64
+	nested atomic.Int64
 	tasks  atomic.Int64
 	err    error
 }
@@ -169,16 +171,20 @@ func (w *walker) do(t task) error {
 		}
 	}
 	var (
-		size  int64
-		tasks []task
+		size   int64
+		nested int64
+		tasks  []task
 	)
 	for _, d := range entries {
 		if w.ctx.Err() != nil {
 			return nil
 		}
+		if o != nil && t.dir != o.dir && strings.EqualFold(d.Name(), ".git") {
+			nested++
+		}
 		typ := d.Type()
 		if typ&fs.ModeSymlink == 0 && !typ.IsDir() {
-			if o != nil {
+			if o != nil && !w.sizes.SkipBytes {
 				size += fileSize(d)
 			}
 			continue
@@ -190,9 +196,11 @@ func (w *walker) do(t task) error {
 				w.link(path, d)
 			}
 		case !t.search:
-			tasks = append(tasks, task{path, o, false})
+			if !w.sizes.SkipBytes || !strings.EqualFold(d.Name(), ".git") {
+				tasks = append(tasks, task{path, o, false})
+			}
 		case w.everyDir && w.visited.Entry(path, d) || w.gitEntry(path, d.Name(), typ):
-			if o != nil {
+			if o != nil && (!w.sizes.SkipBytes || !strings.EqualFold(d.Name(), ".git")) {
 				tasks = append(tasks, task{path, o, false})
 			}
 		default:
@@ -201,6 +209,7 @@ func (w *walker) do(t task) error {
 	}
 	if o != nil {
 		o.size.Add(size)
+		o.nested.Add(nested)
 	}
 	w.push(tasks)
 	return err
@@ -208,13 +217,14 @@ func (w *walker) do(t task) error {
 
 func (w *walker) finish(o *owner) {
 	for o != nil && o.tasks.Add(-1) == 0 {
-		size := o.size.Load()
+		size, nested := o.size.Load(), o.nested.Load()
 		if w.ctx.Err() == nil {
-			w.sizes.publish(o.dir, size, o.err)
+			w.sizes.publish(o.dir, size, int(nested), o.err)
 		}
 		o = o.parent
 		if o != nil {
 			o.size.Add(size)
+			o.nested.Add(1 + nested)
 		}
 	}
 }

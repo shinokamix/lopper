@@ -115,8 +115,8 @@ func TestScanSendsVerdictWithNotes(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(updates, []bool{false, true}) {
-		t.Errorf("Final = %v, want a preliminary update then a final one", updates)
+	if !slices.Equal(updates, []bool{true}) {
+		t.Errorf("Final = %v, want a single final inspected update", updates)
 	}
 }
 

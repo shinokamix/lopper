@@ -12,10 +12,10 @@ import (
 )
 
 func facts(r *row) []lopper.Note {
-	if !r.checked {
+	if !r.Checked() {
 		return []lopper.Note{{Text: "checking…"}}
 	}
-	return r.verdict.Notes
+	return r.Verdict.Notes
 }
 
 const noteSep = " · "
@@ -120,10 +120,10 @@ func formatBytes(n int64) string {
 }
 
 func ageText(r *row, now time.Time) string {
-	if r.facts.LastCommit == nil {
+	if r.Facts.LastCommit == nil {
 		return ""
 	}
-	return formatAge(now.Sub(*r.facts.LastCommit))
+	return formatAge(now.Sub(*r.Facts.LastCommit))
 }
 
 func formatElapsed(d time.Duration) string {

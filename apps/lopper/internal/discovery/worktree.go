@@ -99,7 +99,7 @@ func listRepo(ctx context.Context, git gitx.Runner, gitDir string, emit func(lop
 		}
 		path := filepath.Clean(e.Path)
 		state := lopper.StateTracked
-		if e.Prunable {
+		if e.Prunable || e.Locked && isGone(path) {
 			state = lopper.StateGone
 		}
 		emit(lopper.Worktree{

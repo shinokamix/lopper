@@ -3,19 +3,14 @@ package engine
 
 import (
 	"context"
-	"errors"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"runtime"
-	"strings"
+	"slices"
 	"sync"
 
 	"github.com/shinokamix/lopper/apps/lopper/internal/discovery"
 	"github.com/shinokamix/lopper/apps/lopper/internal/gitx"
 	"github.com/shinokamix/lopper/apps/lopper/internal/inspect"
 	"github.com/shinokamix/lopper/apps/lopper/internal/lopper"
-	"github.com/shinokamix/lopper/apps/lopper/internal/pathx"
 	"github.com/shinokamix/lopper/apps/lopper/internal/verdict"
 )
 
@@ -24,23 +19,49 @@ import (
 //sumtype:decl
 type Event interface{ isEvent() }
 
-// WorktreeFound is sent when discovery finds a worktree.
-type WorktreeFound struct{ Worktree lopper.Worktree }
+// Entry is one version of a scan result.
+type Entry struct {
+	worktree lopper.Worktree
+	risk     *verdict.Risk
+	stage    stage
+	Facts    lopper.Facts
+	Verdict  lopper.Verdict
+}
 
-// FactsUpdated is sent whenever more facts about a worktree are known.
-type FactsUpdated struct {
-	ID      lopper.ID
-	Facts   lopper.Facts
-	Verdict lopper.Verdict
-	Final   bool
+type stage uint8
+
+const (
+	pending stage = iota
+	checked
+	complete
+)
+
+func (entry Entry) Worktree() lopper.Worktree { return entry.worktree }
+func (entry Entry) Checked() bool             { return entry.stage != pending }
+func (entry Entry) Final() bool               { return entry.stage == complete }
+
+func Pending(wt lopper.Worktree) Entry {
+	return Entry{worktree: wt}
+}
+
+func Inspected(wt lopper.Worktree, facts lopper.Facts, final bool) Entry {
+	entry := Pending(wt)
+	entry.Facts, entry.Verdict = facts, verdict.Of(wt, facts)
+	entry.stage = checked
+	if final {
+		entry.stage = complete
+	}
+	if !entry.Verdict.Safe {
+		entry.risk = new(verdict.Risks(facts))
+	}
+	return entry
 }
 
 // ScanDone is the last event of a scan.
 type ScanDone struct{ Err error }
 
-func (WorktreeFound) isEvent() {}
-func (FactsUpdated) isEvent()  {}
-func (ScanDone) isEvent()      {}
+func (Entry) isEvent()    {}
+func (ScanDone) isEvent() {}
 
 // Options control a scan.
 type Options struct {
@@ -54,6 +75,9 @@ type Options struct {
 	// Remember, if set, receives the places where a complete scan met
 	// repositories, for a later scan's Known.
 	Remember func(places []string)
+	// SkipSizes skips measuring disk usage. Each worktree then receives a
+	// single inspected entry with nil SizeBytes.
+	SkipSizes bool
 }
 
 func budget(n int) (listers, workers int) {
@@ -61,7 +85,7 @@ func budget(n int) (listers, workers int) {
 		n = runtime.GOMAXPROCS(0)
 	}
 	listers = max(n/4, 1)
-	workers = max(n-listers, 1)
+	workers = n - listers
 	return listers, workers
 }
 
@@ -80,8 +104,34 @@ func (e *Engine) Check(ctx context.Context) error {
 	return gitx.Check(ctx)
 }
 
-// Scan starts a scan and returns its events. A worktree's WorktreeFound
-// comes before its FactsUpdated events. ScanDone comes last, then the
+// Collect runs a scan to completion and returns every worktree in discovery order.
+func (e *Engine) Collect(ctx context.Context, opts Options) ([]Entry, error) {
+	var results []Entry
+	index := make(map[lopper.ID]int)
+	for event := range e.Scan(ctx, opts) {
+		switch ev := event.(type) {
+		case Entry:
+			id := ev.worktree.ID
+			if pos, ok := index[id]; ok {
+				results[pos] = ev
+			} else {
+				index[id] = len(results)
+				results = append(results, ev)
+			}
+		case ScanDone:
+			if ev.Err != nil {
+				return nil, ev.Err
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return results, nil
+}
+
+// Scan starts a scan and returns its events. Each pending entry precedes its
+// inspected and final versions. ScanDone comes last, then the
 // channel closes. Cancelling ctx stops the scan early. The channel still
 // closes, but ScanDone may be dropped if nobody reads.
 func (e *Engine) Scan(ctx context.Context, opts Options) <-chan Event {
@@ -89,22 +139,32 @@ func (e *Engine) Scan(ctx context.Context, opts Options) <-chan Event {
 	found := make(chan lopper.Worktree, 256)
 	insp := inspect.Inspector{Git: e.git}
 	listers, n := budget(opts.Concurrency)
-	sizes := discovery.NewSizes()
+	var sizes *discovery.Sizes
+	if !opts.SkipSizes {
+		sizes = discovery.NewSizes()
+	}
 
 	var workers, sizing sync.WaitGroup
+	inspectOne := func(wt lopper.Worktree) {
+		facts := insp.Quick(ctx, wt)
+		update := Inspected(wt, facts, sizes == nil)
+		if !send[Event](ctx, events, update) || sizes == nil {
+			return
+		}
+		sizing.Go(func() {
+			if size, err := sizes.Wait(ctx, wt.Path); err != nil {
+				update.Facts.Errors = append(slices.Clip(facts.Errors), "could not measure size: "+err.Error())
+			} else {
+				update.Facts.SizeBytes = &size
+			}
+			update.stage = complete
+			send[Event](ctx, events, update)
+		})
+	}
 	for range n {
 		workers.Go(func() {
 			for wt := range found {
-				f := insp.Quick(ctx, wt)
-				send[Event](ctx, events, FactsUpdated{ID: wt.ID, Facts: f, Verdict: verdict.Of(wt, f)})
-				sizing.Go(func() {
-					if size, err := sizes.Wait(ctx, wt.Path); err != nil {
-						f.Errors = append(f.Errors, "could not measure size: "+err.Error())
-					} else {
-						f.SizeBytes = &size
-					}
-					send[Event](ctx, events, FactsUpdated{ID: wt.ID, Facts: f, Verdict: verdict.Of(wt, f), Final: true})
-				})
+				inspectOne(wt)
 			}
 		})
 	}
@@ -118,13 +178,21 @@ func (e *Engine) Scan(ctx context.Context, opts Options) <-chan Event {
 			Sizes:   sizes,
 		}
 		err := discovery.Scan(ctx, e.git, dopts, func(wt lopper.Worktree) {
-			if send[Event](ctx, events, WorktreeFound{Worktree: wt}) {
+			if !send[Event](ctx, events, Pending(wt)) {
+				return
+			}
+			if n == 0 {
+				inspectOne(wt)
+			} else {
 				send(ctx, found, wt)
 			}
 		})
 		close(found)
 		workers.Wait()
 		sizing.Wait()
+		if err == nil {
+			err = ctx.Err()
+		}
 		done := ScanDone{Err: err}
 		select {
 		case events <- done:
@@ -135,101 +203,6 @@ func (e *Engine) Scan(ctx context.Context, opts Options) <-chan Event {
 	}()
 
 	return events
-}
-
-// NotSafeError is returned by Remove, unless forced, for a worktree that
-// is not safe to delete.
-type NotSafeError struct{ Verdict lopper.Verdict }
-
-func (e *NotSafeError) Error() string {
-	why := e.Verdict.Reasons()
-	for _, n := range e.Verdict.Notes {
-		if n.Hint != "" {
-			why = append(why, n.Hint)
-		}
-	}
-	return "not safe to delete: " + strings.Join(why, " · ")
-}
-
-// RecordLeftError is returned by Remove when it deleted a worktree's
-// directory but git kept its record.
-type RecordLeftError struct{ Repo string }
-
-func (e *RecordLeftError) Error() string {
-	return "git's record of it is left in " + e.Repo + ": `git worktree prune` there removes it"
-}
-
-// Find returns the linked worktree at path, uninspected, as a scan of roots
-// reports it, ready for Remove. The roots must reach path, and its
-// repository too if the directory is gone.
-func (e *Engine) Find(ctx context.Context, roots []string, path string) (lopper.Worktree, error) {
-	listers, _ := budget(0)
-	return discovery.Find(ctx, e.git, discovery.Options{Roots: roots, Listers: listers}, path)
-}
-
-// Remove deletes a worktree lopper found, in any state, with its directory
-// and git's record of it, and keeps the branch. It looks the worktree up
-// again first, since it may have changed. Unless forced, Remove inspects it
-// and leaves it if it is not safe, and git itself refuses if it gained
-// uncommitted work by then. Forced, it goes with whatever it holds. Remove
-// never deletes the directory that contains the current directory.
-func (e *Engine) Remove(ctx context.Context, wt lopper.Worktree, force bool) error {
-	now, err := e.current(ctx, wt)
-	if err != nil {
-		return err
-	}
-	if inside(now.Path) {
-		return errors.New("the current directory is inside it")
-	}
-	if !force {
-		if v := verdict.Of(now, (inspect.Inspector{Git: e.git}).Quick(ctx, now)); !v.Safe {
-			return &NotSafeError{Verdict: v}
-		}
-	}
-	switch now.State {
-	case lopper.StateTracked, lopper.StateGone:
-	case lopper.StateOrphaned:
-		return os.RemoveAll(now.Path)
-	case lopper.StateUnconfirmed:
-		if err := os.RemoveAll(now.Path); err != nil {
-			return err
-		}
-		if gitx.RemoveWorktree(ctx, e.git, now.Repo.Path, now.Path, true) != nil {
-			return &RecordLeftError{Repo: now.Repo.Path}
-		}
-		return nil
-	case lopper.StateMoved:
-		if err := gitx.RepairWorktree(ctx, e.git, now.Path); err != nil {
-			return err
-		}
-	}
-	return gitx.RemoveWorktree(ctx, e.git, now.Repo.Path, now.Path, force)
-}
-
-func (e *Engine) current(ctx context.Context, wt lopper.Worktree) (lopper.Worktree, error) {
-	if _, err := os.Lstat(wt.Path); errors.Is(err, fs.ErrNotExist) {
-		if wt.Repo.Path == "" {
-			return lopper.Worktree{}, discovery.ErrNotFound
-		}
-		return discovery.Lookup(ctx, e.git, wt.Repo.Path, wt.Path)
-	}
-	return e.Find(ctx, []string{wt.Path}, wt.Path)
-}
-
-// Windows does not allow removing the directory a process runs in.
-func inside(dir string) bool {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return false
-	}
-	resolve := func(p string) string {
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			return r
-		}
-		return p
-	}
-	_, ok := pathx.Within(resolve(dir), resolve(cwd))
-	return ok
 }
 
 func send[T any](ctx context.Context, ch chan<- T, v T) bool {

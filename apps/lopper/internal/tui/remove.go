@@ -62,9 +62,9 @@ const (
 
 func (it *item) section() int {
 	switch {
-	case !it.row.checked:
+	case !it.row.Checked():
 		return checkingSection
-	case it.row.verdict.Safe:
+	case it.row.Verdict.Safe:
 		return safeSection
 	}
 	return workSection
@@ -76,7 +76,7 @@ func (rm *removal) sort() {
 
 func (rm *removal) checked() bool {
 	for _, it := range rm.items {
-		if !it.row.checked {
+		if !it.row.Checked() {
 			return false
 		}
 	}
@@ -87,13 +87,10 @@ func (rm *removal) confirm() {
 	rm.sort()
 	for _, it := range rm.items {
 		seen := *it.row
-		seen.final = true
 		it.row = &seen
 	}
 	rm.phase = removing
 }
-
-func (it *item) force() bool { return !it.row.verdict.Safe }
 
 func (it *item) removed() bool {
 	_, left := errors.AsType[*engine.RecordLeftError](it.err)
@@ -163,15 +160,17 @@ type listing struct {
 
 func (rm *removal) listing(t theme, spin string, now time.Time, width int) listing {
 	rows := rowsOf(rm.items)
+	sizeSpin := spin
 	if rm.phase == removing {
+		sizeSpin = "?"
 		current := *rows[rm.next]
-		current.verdict.Notes = []lopper.Note{{Text: "removing… " + formatElapsed(now.Sub(rm.started))}}
+		current.Verdict.Notes = []lopper.Note{{Text: "removing… " + formatElapsed(now.Sub(rm.started))}}
 		rows[rm.next] = &current
 	}
 	names, notes := columns(rows)
 	repoW := 0
 	for _, it := range rm.items {
-		repoW = max(repoW, ansi.StringWidth(repoLabel(it.row.worktree.Repo)))
+		repoW = max(repoW, ansi.StringWidth(repoLabel(it.row.Worktree().Repo)))
 	}
 	repoW = min(repoW, width/5)
 	headings := map[int]string{
@@ -204,8 +203,8 @@ func (rm *removal) listing(t theme, spin string, now time.Time, width int) listi
 		case rm.phase == removing && i == rm.next:
 			mark = spin
 		}
-		lead := " " + mark + " " + t.subtle.Render(fit(repoLabel(it.row.worktree.Repo), repoW)) + "  "
-		add(rowLine(t, rows[i], lead, plain, plain, spin, now, names, notes, width), i, head)
+		lead := " " + mark + " " + t.subtle.Render(fit(repoLabel(it.row.Worktree().Repo), repoW)) + "  "
+		add(rowLine(t, rows[i], lead, plain, plain, sizeSpin, now, names, notes, width), i, head)
 	}
 	return ls
 }
@@ -303,7 +302,7 @@ func (rm *removal) summary(t theme, h help.Model, k keyMap, width, height int) s
 
 	branchW := 0
 	for _, it := range append(failed, left...) {
-		branchW = max(branchW, ansi.StringWidth(it.row.worktree.BranchName()))
+		branchW = max(branchW, ansi.StringWidth(it.row.Worktree().BranchName()))
 	}
 	branchW = min(branchW, width/3)
 	var tbl listing
@@ -319,7 +318,7 @@ func (rm *removal) summary(t theme, h help.Model, k keyMap, width, height int) s
 		titles = append(titles, title)
 		tbl.text, tbl.item, tbl.head = append(tbl.text, title), append(tbl.item, -1), append(tbl.head, head)
 		for i, it := range items {
-			row := fit(it.row.worktree.BranchName(), branchW) + "  " + t.subtle.Render(reason(it.err))
+			row := fit(it.row.Worktree().BranchName(), branchW) + "  " + t.subtle.Render(reason(it.err))
 			tbl.text, tbl.item, tbl.head = append(tbl.text, row), append(tbl.item, i), append(tbl.head, head)
 		}
 	}

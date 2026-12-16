@@ -71,7 +71,7 @@ func (l *list) ids(s *store) []lopper.ID {
 	var out []lopper.ID
 	for _, g := range l.groups(s) {
 		for _, r := range g.rows {
-			out = append(out, r.worktree.ID)
+			out = append(out, r.Worktree().ID)
 		}
 	}
 	return out
@@ -113,7 +113,7 @@ func (l *list) update(msg tea.KeyPressMsg, k keyMap, s *store) {
 func (l *list) selectSafe(s *store) {
 	var safe []lopper.ID
 	for _, id := range l.ids(s) {
-		if s.byID[id].verdict.Safe {
+		if s.byID[id].Verdict.Safe {
 			safe = append(safe, id)
 		}
 	}
@@ -181,10 +181,10 @@ func matches(r *row, terms []string) bool {
 }
 
 func matchesTerm(r *row, term string) bool {
-	if term == "safe" && r.verdict.Safe {
+	if term == "safe" && r.Verdict.Safe {
 		return true
 	}
-	for _, s := range []string{r.worktree.BranchName(), r.worktree.Path, r.worktree.Repo.Path} {
+	for _, s := range []string{r.Worktree().BranchName(), r.Worktree().Path, r.Worktree().Repo.Path} {
 		if strings.Contains(strings.ToLower(s), term) {
 			return true
 		}
@@ -316,7 +316,7 @@ func (l *list) footer(t theme, s *store, h help.Model, k keyMap, spin string, wi
 	}
 	where := ""
 	if len(order) > 0 {
-		wt := s.byID[order[l.current(order)]].worktree
+		wt := s.byID[order[l.current(order)]].Worktree()
 		room := width - 1 - ansi.StringWidth(right)
 		if right != "" {
 			room -= 2
@@ -408,13 +408,13 @@ func (l *list) view(t theme, s *store, spin string, now time.Time, width, height
 		}
 		lines = append(lines, l.repoLine(t, g, spin, width))
 		for ri, r := range g.rows {
-			if r.worktree.ID == cursor {
+			if r.Worktree().ID == cursor {
 				top, at = len(lines), len(lines)
 				if ri == 0 {
 					top--
 				}
 			}
-			lines = append(lines, l.rowLine(t, r, r.worktree.ID == cursor, spin, now, names, notes, width))
+			lines = append(lines, l.rowLine(t, r, r.Worktree().ID == cursor, spin, now, names, notes, width))
 		}
 	}
 
@@ -454,7 +454,7 @@ func (l *list) repoLine(t theme, g group, spin string, width int) string {
 
 func columns(rows []*row) (names, notes int) {
 	for _, r := range rows {
-		names = max(names, ansi.StringWidth(r.worktree.BranchName()))
+		names = max(names, ansi.StringWidth(r.Worktree().BranchName()))
 		notes = max(notes, notesWidth(facts(r)))
 	}
 	return names, notes
@@ -462,14 +462,14 @@ func columns(rows []*row) (names, notes int) {
 
 func (l *list) rowLine(t theme, r *row, atCursor bool, spin string, now time.Time, names, notes, width int) string {
 	base, name := lipgloss.NewStyle(), lipgloss.NewStyle()
-	if l.selected[r.worktree.ID] {
+	if l.selected[r.Worktree().ID] {
 		base, name = t.picked, t.selected
-	} else if r.facts.SizeBytes == nil && !r.final {
+	} else if r.Facts.SizeBytes == nil && !r.Final() {
 		base = base.Faint(true)
 	}
 	if atCursor {
 		base = base.Inherit(t.cursor)
-		if l.selected[r.worktree.ID] {
+		if l.selected[r.Worktree().ID] {
 			base = t.pickedCursor
 		}
 	}
@@ -488,14 +488,14 @@ func rowLine(t theme, r *row, lead string, base, name lipgloss.Style, spin strin
 	}
 	size := fmt.Sprintf("%*s ", sizeWidth, sizeText([]*row{r}, spin))
 	sizeStyle := name
-	if r.facts.SizeBytes == nil || *r.facts.SizeBytes < 1_000_000 {
+	if r.Facts.SizeBytes == nil || *r.Facts.SizeBytes < 1_000_000 {
 		sizeStyle = sizeStyle.Faint(true)
 	}
 	indent := ansi.StringWidth(lead)
 	room := width - indent - 2 - ansi.StringWidth(age+size) - 1
 	labelW := max(min(notes, max(room-names, room-minNameWidth)), 0)
 	nameW := max(min(names, room-labelW), 0)
-	branch := fit(r.worktree.BranchName(), nameW)
+	branch := fit(r.Worktree().BranchName(), nameW)
 	gap := max(width-indent-nameW-2-labelW-ansi.StringWidth(age+size), 1)
 	var b strings.Builder
 	b.WriteString(lead + seg(name, branch) + seg(plain, "  "))

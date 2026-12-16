@@ -17,7 +17,7 @@ func TestScanErrorVisible(t *testing.T) {
 			a := testApp()
 			a.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 			if name == "partial results" {
-				a.Update(eventMsg{ev: engine.WorktreeFound{Worktree: lopper.Worktree{ID: "wt", Path: "/repo/wt", Branch: "feature"}}})
+				a.Update(eventMsg{ev: engine.Pending(lopper.Worktree{ID: "wt", Path: "/repo/wt", Branch: "feature"})})
 			}
 			a.Update(eventMsg{ev: engine.ScanDone{Err: errors.New("scan /restricted: permission denied")}})
 			view := a.View().Content

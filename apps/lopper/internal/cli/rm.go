@@ -38,20 +38,24 @@ func newRmCmd(eng *engine.Engine) *cobra.Command {
 			return cobra.MinimumNArgs(1)(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			rm := remover{eng: eng, force: force}
 			paths := args
 			if allSafe {
-				roots, err := physicalRoots(args)
-				if err != nil {
-					return err
-				}
-				if paths, err = safePaths(cmd, eng, roots); err != nil {
+				var err error
+				if paths, err = safePaths(cmd.Context(), eng, args); err != nil {
 					return err
 				}
 			}
 			failed, unsafe := 0, 0
 			for _, a := range paths {
-				err := rm.remove(cmd.Context(), a)
+				if err := cmd.Context().Err(); err != nil {
+					return err
+				}
+				var err error
+				if allSafe {
+					err = eng.RemoveSafe(cmd.Context(), a)
+				} else {
+					err = removePath(cmd.Context(), eng, a, force)
+				}
 				var writeErr error
 				if left, ok := errors.AsType[*engine.RecordLeftError](err); ok {
 					_, writeErr = fmt.Fprintf(cmd.OutOrStdout(), "removed %s; %v\n", a, left)
@@ -80,30 +84,41 @@ func newRmCmd(eng *engine.Engine) *cobra.Command {
 	return cmd
 }
 
-func safePaths(cmd *cobra.Command, eng *engine.Engine, roots []string) ([]string, error) {
-	infos, err := statRoots(roots)
+func safePaths(ctx context.Context, eng *engine.Engine, args []string) ([]string, error) {
+	opts, err := scanOptions(args)
 	if err != nil {
 		return nil, err
 	}
-	opts := remembered(engine.Options{Roots: roots})
-	found := map[lopper.ID]lopper.Worktree{}
+	infos, err := statRoots(opts.Roots)
+	if err != nil {
+		return nil, err
+	}
+	opts.SkipSizes = true
+	results, err := eng.Collect(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
 	var paths []string
-	for ev := range eng.Scan(cmd.Context(), opts) {
-		switch ev := ev.(type) {
-		case engine.WorktreeFound:
-			found[ev.Worktree.ID] = ev.Worktree
-		case engine.FactsUpdated:
-			if wt := found[ev.ID]; ev.Final && ev.Verdict.Safe && wt.State != lopper.StateGone && under(infos, wt.Path) {
-				paths = append(paths, wt.Path)
-			}
-		case engine.ScanDone:
-			if ev.Err != nil {
-				return nil, ev.Err
-			}
+	for _, res := range results {
+		wt := res.Worktree()
+		if res.Verdict.Safe && wt.State == lopper.StateTracked && under(infos, wt.Path) {
+			paths = append(paths, wt.Path)
 		}
 	}
 	slices.Sort(paths)
 	return paths, nil
+}
+
+func statRoots(roots []string) ([]os.FileInfo, error) {
+	infos := make([]os.FileInfo, 0, len(roots))
+	for _, root := range roots {
+		info, err := os.Stat(root)
+		if err != nil {
+			return nil, err
+		}
+		infos = append(infos, info)
+	}
+	return infos, nil
 }
 
 type notRemovedError struct {
@@ -119,15 +134,10 @@ func (e *notRemovedError) Error() string {
 	return msg
 }
 
-type remover struct {
-	eng   *engine.Engine
-	force bool
-}
-
 var errGone = errors.New("no such directory; if a repository lists a worktree there, " +
 	"`git worktree prune` in it removes the record")
 
-func (r *remover) remove(ctx context.Context, path string) error {
+func removePath(ctx context.Context, eng *engine.Engine, path string, force bool) error {
 	abs, err := physical(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return errGone
@@ -135,21 +145,8 @@ func (r *remover) remove(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	wt, err := r.eng.Find(ctx, []string{abs}, abs)
-	if err != nil {
-		return err
+	if force {
+		return eng.ForceRemove(ctx, abs)
 	}
-	return r.eng.Remove(ctx, wt, r.force)
-}
-
-func statRoots(roots []string) ([]os.FileInfo, error) {
-	infos := make([]os.FileInfo, 0, len(roots))
-	for _, root := range roots {
-		info, err := os.Stat(root)
-		if err != nil {
-			return nil, err
-		}
-		infos = append(infos, info)
-	}
-	return infos, nil
+	return eng.RemoveSafe(ctx, abs)
 }

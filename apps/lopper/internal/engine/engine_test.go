@@ -65,16 +65,13 @@ func TestScanEventOrder(t *testing.T) {
 				t.Fatalf("event %T after ScanDone", event)
 			}
 			switch ev := event.(type) {
-			case WorktreeFound:
-				if _, seen := final[ev.Worktree.ID]; seen {
-					t.Fatalf("duplicate WorktreeFound for %s", ev.Worktree.ID)
+			case Entry:
+				id := ev.Worktree().ID
+				finished, seen := final[id]
+				if seen != ev.Checked() || finished {
+					t.Fatalf("unexpected entry for %s: found=%t final=%t", id, seen, finished)
 				}
-				final[ev.Worktree.ID] = false
-			case FactsUpdated:
-				if finished, seen := final[ev.ID]; !seen || finished {
-					t.Fatalf("unexpected update for %s: found=%t final=%t", ev.ID, seen, finished)
-				}
-				final[ev.ID] = ev.Final
+				final[id] = ev.Final()
 			case ScanDone:
 				if ev.Err != nil {
 					t.Fatal(ev.Err)
@@ -104,9 +101,11 @@ func TestScanSendsVerdictWithNotes(t *testing.T) {
 	var updates []bool
 	for ev := range New().Scan(t.Context(), Options{Roots: []string{path}}) {
 		switch ev := ev.(type) {
-		case WorktreeFound:
-		case FactsUpdated:
-			updates = append(updates, ev.Final)
+		case Entry:
+			if !ev.Checked() {
+				continue
+			}
+			updates = append(updates, ev.Final())
 			if ev.Verdict.Safe || !slices.Equal(ev.Verdict.Notes, want) {
 				t.Errorf("verdict = %+v, want unsafe with notes %+v", ev.Verdict, want)
 			}
@@ -122,37 +121,38 @@ func TestScanSendsVerdictWithNotes(t *testing.T) {
 }
 
 func TestScanLimitsConcurrentInspectionsAndCancelsThem(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		const limit = 3
-		first, second := newRepo(t), newRepo(t)
-		for i := range limit {
-			if err := os.MkdirAll(filepath.Join(first, "repo", "wt", strconv.Itoa(i), ".git"), 0o755); err != nil {
-				t.Fatal(err)
+	for _, limit := range []int{1, 3} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			first, second := newRepo(t), newRepo(t)
+			for i := range limit {
+				if err := os.MkdirAll(filepath.Join(first, "repo", "wt", strconv.Itoa(i), ".git"), 0o755); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
-		blocked := filepath.Join(second, "repo")
-		started := make(chan string, limit+1)
-		eng := Engine{git: fakeGit{n: limit, blockedRepo: blocked, started: started}}
-		events := eng.Scan(ctx, Options{Roots: []string{first, second}, Concurrency: limit})
-		synctest.Wait()
-		var active []string
-		for len(started) > 0 {
-			active = append(active, <-started)
-		}
-		if !slices.Contains(active, blocked) || len(active) < 2 || len(active) > limit {
-			t.Errorf("active Git calls = %v, want listing and inspection within limit %d", active, limit)
-		}
-		cancel()
-		done := false
-		for ev := range events {
-			if done {
-				t.Fatalf("event %T after ScanDone", ev)
+			blocked := filepath.Join(second, "repo")
+			started := make(chan string, limit+1)
+			eng := Engine{git: fakeGit{n: limit, blockedRepo: blocked, started: started}}
+			events := eng.Scan(ctx, Options{Roots: []string{first, second}, Concurrency: limit})
+			synctest.Wait()
+			var active []string
+			for len(started) > 0 {
+				active = append(active, <-started)
 			}
-			_, done = ev.(ScanDone)
-		}
-	})
+			if len(active) == 0 || len(active) > limit || limit > 1 && (!slices.Contains(active, blocked) || len(active) < 2) {
+				t.Errorf("active Git calls = %v, want listing and inspection within limit %d", active, limit)
+			}
+			cancel()
+			done := false
+			for ev := range events {
+				if done {
+					t.Fatalf("event %T after ScanDone", ev)
+				}
+				_, done = ev.(ScanDone)
+			}
+		})
+	}
 }
 
 func TestScanAbandonedConsumer(t *testing.T) {
@@ -190,10 +190,12 @@ func TestScanSizesEveryWorktree(t *testing.T) {
 	got := map[string]int64{}
 	for ev := range New().Scan(t.Context(), Options{Roots: []string{filepath.Dir(repo)}}) {
 		switch ev := ev.(type) {
-		case WorktreeFound:
-		case FactsUpdated:
-			if ev.Final && ev.Facts.SizeBytes != nil {
-				got[filepath.Base(string(ev.ID))] = *ev.Facts.SizeBytes
+		case Entry:
+			if !ev.Checked() {
+				continue
+			}
+			if ev.Final() && ev.Facts.SizeBytes != nil {
+				got[filepath.Base(string(ev.Worktree().ID))] = *ev.Facts.SizeBytes
 			}
 		case ScanDone:
 			if ev.Err != nil {
@@ -204,4 +206,59 @@ func TestScanSizesEveryWorktree(t *testing.T) {
 	if !maps.Equal(got, want) {
 		t.Errorf("sizes = %v, want %v", got, want)
 	}
+}
+
+func TestScanSkipSizes(t *testing.T) {
+	_, path := gitRepo(t)
+	updates := 0
+	for event := range New().Scan(t.Context(), Options{Roots: []string{path}, SkipSizes: true}) {
+		if update, ok := event.(Entry); ok && update.Checked() {
+			updates++
+			if !update.Final() || update.Facts.SizeBytes != nil || !update.Verdict.Safe {
+				t.Fatalf("expected final safe result without size: %+v", update)
+			}
+		}
+	}
+	if updates != 1 {
+		t.Fatalf("got %d updates, want 1", updates)
+	}
+}
+
+func TestCollectErrorsAndCancellation(t *testing.T) {
+	t.Run("missing root", func(t *testing.T) {
+		res, err := New().Collect(t.Context(), Options{Roots: []string{filepath.Join(t.TempDir(), "missing")}})
+		if res != nil || err == nil {
+			t.Fatalf("Collect = (%v, %v), want (nil, error)", res, err)
+		}
+	})
+
+	t.Run("cancelled during inspection", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			root := newRepo(t)
+			for i := range 2 {
+				if err := os.MkdirAll(filepath.Join(root, "repo", "wt", strconv.Itoa(i), ".git"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			started := make(chan string, 4)
+			eng := Engine{git: fakeGit{n: 2, started: started}}
+			type outcome struct {
+				res []Entry
+				err error
+			}
+			done := make(chan outcome, 1)
+			go func() {
+				res, err := eng.Collect(ctx, Options{Roots: []string{root}, Concurrency: 4, SkipSizes: true})
+				done <- outcome{res, err}
+			}()
+			<-started
+			cancel()
+			got := <-done
+			if got.res != nil || !errors.Is(got.err, context.Canceled) {
+				t.Fatalf("Collect = (%v, %v), want (nil, context.Canceled)", got.res, got.err)
+			}
+		})
+	})
 }

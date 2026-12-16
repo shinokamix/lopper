@@ -11,7 +11,6 @@ import (
 
 	"github.com/shinokamix/lopper/apps/lopper/internal/engine"
 	"github.com/shinokamix/lopper/apps/lopper/internal/lopper"
-	"github.com/shinokamix/lopper/apps/lopper/internal/verdict"
 )
 
 var testNow = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
@@ -74,6 +73,6 @@ func clean() lopper.Facts {
 }
 
 func inspected(a *app, id lopper.ID, f lopper.Facts) {
-	wt := a.store.byID[id].worktree
-	a.Update(eventMsg{ev: engine.FactsUpdated{ID: id, Facts: f, Verdict: verdict.Of(wt, f)}})
+	wt := a.store.byID[id].Worktree()
+	a.Update(eventMsg{ev: engine.Inspected(wt, f, false)})
 }

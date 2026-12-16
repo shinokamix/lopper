@@ -9,13 +9,7 @@ import (
 	"github.com/shinokamix/lopper/apps/lopper/internal/lopper"
 )
 
-type row struct {
-	worktree lopper.Worktree
-	facts    lopper.Facts
-	checked  bool
-	final    bool
-	verdict  lopper.Verdict
-}
+type row = engine.Entry
 
 type store struct {
 	order    []lopper.ID
@@ -38,14 +32,15 @@ func (s *store) remove(id lopper.ID) {
 func (s *store) apply(ev engine.Event) {
 	s.grouped = nil
 	switch ev := ev.(type) {
-	case engine.WorktreeFound:
-		if _, ok := s.byID[ev.Worktree.ID]; !ok {
-			s.order = append(s.order, ev.Worktree.ID)
-			s.byID[ev.Worktree.ID] = &row{worktree: ev.Worktree}
-		}
-	case engine.FactsUpdated:
-		if r, ok := s.byID[ev.ID]; ok {
-			r.facts, r.verdict, r.checked, r.final = ev.Facts, ev.Verdict, true, ev.Final
+	case engine.Entry:
+		id := ev.Worktree().ID
+		if existing := s.byID[id]; existing != nil {
+			if ev.Checked() && !existing.Final() {
+				*existing = ev
+			}
+		} else if !ev.Checked() {
+			s.order = append(s.order, id)
+			s.byID[id] = &ev
 		}
 	case engine.ScanDone:
 		s.scanning, s.err = false, ev.Err
@@ -70,11 +65,11 @@ func (s *store) group() []group {
 	var out []group
 	for _, id := range s.order {
 		r := s.byID[id]
-		i, ok := byRepo[r.worktree.Repo.Path]
+		i, ok := byRepo[r.Worktree().Repo.Path]
 		if !ok {
 			i = len(out)
-			byRepo[r.worktree.Repo.Path] = i
-			out = append(out, group{repo: r.worktree.Repo})
+			byRepo[r.Worktree().Repo.Path] = i
+			out = append(out, group{repo: r.Worktree().Repo})
 		}
 		out[i].rows = append(out[i].rows, r)
 		out[i].found++
@@ -89,10 +84,10 @@ type ranks struct {
 
 func sizeRanks(groups []group) ranks {
 	measured := func(r *row) int64 {
-		if r.facts.SizeBytes == nil {
+		if r.Facts.SizeBytes == nil {
 			return -1
 		}
-		return *r.facts.SizeBytes
+		return *r.Facts.SizeBytes
 	}
 	total := func(rows []*row) int64 {
 		var sum int64
@@ -106,10 +101,10 @@ func sizeRanks(groups []group) ranks {
 
 func ageRanks(groups []group) ranks {
 	staleness := func(r *row) int64 {
-		if r.facts.LastCommit == nil {
+		if r.Facts.LastCommit == nil {
 			return math.MinInt64
 		}
-		return -r.facts.LastCommit.Unix()
+		return -r.Facts.LastCommit.Unix()
 	}
 	oldest := func(rows []*row) int64 {
 		most := int64(math.MinInt64)
@@ -128,7 +123,7 @@ func rankBy(groups []group, rowKey func(*row) int64, repoKey func([]*row) int64)
 		rows := slices.Clone(g.rows)
 		slices.SortStableFunc(rows, func(a, b *row) int { return cmp.Compare(rowKey(b), rowKey(a)) })
 		for i, r := range rows {
-			rk.rows[r.worktree.ID] = i
+			rk.rows[r.Worktree().ID] = i
 		}
 		keys[g.repo.Path] = repoKey(g.rows)
 	}
@@ -145,7 +140,7 @@ func rankBy(groups []group, rowKey func(*row) int64, repoKey func([]*row) int64)
 func (rk ranks) sort(groups []group) {
 	for _, g := range groups {
 		slices.SortStableFunc(g.rows, func(a, b *row) int {
-			return cmp.Compare(rankOf(rk.rows, a.worktree.ID), rankOf(rk.rows, b.worktree.ID))
+			return cmp.Compare(rankOf(rk.rows, a.Worktree().ID), rankOf(rk.rows, b.Worktree().ID))
 		})
 	}
 	slices.SortStableFunc(groups, func(a, b group) int {
@@ -154,10 +149,10 @@ func (rk ranks) sort(groups []group) {
 }
 
 func sizeOf(r *row) int64 {
-	if r.facts.SizeBytes == nil {
+	if r.Facts.SizeBytes == nil {
 		return 0
 	}
-	return *r.facts.SizeBytes
+	return *r.Facts.SizeBytes
 }
 
 func sizeText(rows []*row, spin string) string {
@@ -165,9 +160,9 @@ func sizeText(rows []*row, spin string) string {
 	unknown := false
 	for _, r := range rows {
 		switch {
-		case r.facts.SizeBytes != nil:
-			total += *r.facts.SizeBytes
-		case !r.final:
+		case r.Facts.SizeBytes != nil:
+			total += *r.Facts.SizeBytes
+		case !r.Final():
 			return spin
 		default:
 			unknown = true
@@ -182,10 +177,10 @@ func sizeText(rows []*row, spin string) string {
 func totalSize(rows []*row) *int64 {
 	total := new(int64)
 	for _, r := range rows {
-		if r.facts.SizeBytes == nil {
+		if r.Facts.SizeBytes == nil {
 			return nil
 		}
-		*total += *r.facts.SizeBytes
+		*total += *r.Facts.SizeBytes
 	}
 	return total
 }
@@ -201,8 +196,8 @@ func safeSize(s *store) string {
 	var total int64
 	known := false
 	for _, r := range s.byID {
-		if r.verdict.Safe && r.facts.SizeBytes != nil {
-			total += *r.facts.SizeBytes
+		if r.Verdict.Safe && r.Facts.SizeBytes != nil {
+			total += *r.Facts.SizeBytes
 			known = true
 		}
 	}

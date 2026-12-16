@@ -89,3 +89,31 @@ func notes(wt lopper.Worktree, f lopper.Facts) []lopper.Note {
 	}
 	return out
 }
+
+// Risk captures the work at stake independently of mutable display facts.
+type Risk struct {
+	dirty, unchecked, unpushed int
+	merged                     lopper.MergeKind
+}
+
+func Risks(facts lopper.Facts) Risk {
+	count := func(value *int) int {
+		if value == nil {
+			return -1
+		}
+		return *value
+	}
+	seen := Risk{dirty: count(facts.Dirty), unchecked: count(facts.UncheckedFiles), unpushed: count(facts.Unpushed)}
+	if facts.Merged != nil {
+		seen.merged = *facts.Merged
+	}
+	return seen
+}
+
+// CanConfirm rules out bypassing Git's checks when the index could not be read.
+func CanConfirm(wt lopper.Worktree, facts lopper.Facts) bool {
+	if wt.State == lopper.StateTracked || wt.State == lopper.StateMoved {
+		return facts.Dirty != nil && facts.UncheckedFiles != nil
+	}
+	return true
+}

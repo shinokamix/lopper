@@ -46,54 +46,20 @@ func Scan(ctx context.Context, git gitx.Runner, opts Options, emit func(lopper.W
 		emit = opts.Sizes.track(emit)
 	}
 	gitDirs := make(chan string, 64)
-	var listed sync.Map
-
-	var (
-		mu         sync.Mutex
-		missing    = map[string]lopper.Worktree{}
-		orphans    = map[string]orphan{}
-		candidates = map[string]orphan{}
-		listErrs   = map[string]string{}
-		repos      = map[string]lopper.Repo{}
-	)
+	c := newClassifier()
 
 	var wg sync.WaitGroup
 	for range max(opts.Listers, 1) {
 		wg.Go(func() {
 			for gitDir := range gitDirs {
-				repo, err := listRepo(ctx, git, gitDir, func(wt lopper.Worktree) {
-					if !present(&wt) {
-						mu.Lock()
-						defer mu.Unlock()
-						missing[recordKey(gitDir, wt.Path)] = wt
-						return
-					}
-					listed.Store(realPath(wt.Path), struct{}{})
-					emit(wt)
-				})
-				mu.Lock()
-				if err != nil {
-					listErrs[realPath(gitDir)] = firstLine(err.Error())
-				} else if repo.Path != "" {
-					repos[realPath(gitDir)] = repo
-				}
-				mu.Unlock()
+				c.list(ctx, git, gitDir, emit)
 			}
 		})
 	}
 
 	met, err := findRepos(ctx, opts,
 		func(gitDir string) { gitDirs <- gitDir },
-		func(dir string, gf gitFile) {
-			mu.Lock()
-			defer mu.Unlock()
-			if gf.orphaned {
-				wt := orphanWorktree(dir, gf.commonDir)
-				orphans[realPath(wt.Path)] = orphan{wt, gf}
-				return
-			}
-			candidates[realPath(dir)] = orphan{lopper.Worktree{Path: filepath.Clean(dir)}, gf}
-		})
+		c.recordLinked)
 	close(gitDirs)
 	wg.Wait()
 	if err == nil && ctx.Err() == nil && opts.Met != nil {
@@ -101,42 +67,7 @@ func Scan(ctx context.Context, git gitx.Runner, opts Options, emit func(lopper.W
 	}
 
 	if ctx.Err() == nil {
-		for _, key := range slices.Sorted(maps.Keys(orphans)) {
-			o := orphans[key]
-			if _, ok := listed.Load(key); ok {
-				continue
-			}
-			if o.gf.movedFrom != "" {
-				from := recordKey(o.gf.commonDir, o.gf.movedFrom)
-				if stale, ok := missing[from]; ok {
-					delete(missing, from)
-					emit(movedWorktree(stale, o.wt.Path))
-					continue
-				}
-			}
-			emit(o.wt)
-		}
-		for _, key := range slices.Sorted(maps.Keys(missing)) {
-			emit(missing[key])
-		}
-		for _, key := range slices.Sorted(maps.Keys(candidates)) {
-			if _, ok := listed.Load(key); ok {
-				continue
-			}
-			c := candidates[key]
-			repo, ok := repos[realPath(c.gf.commonDir)]
-			if !ok {
-				repo = lopper.Repo{Path: repoPath(c.gf.commonDir)}
-			}
-			why := "its repository does not list it"
-			if err, ok := listErrs[realPath(c.gf.commonDir)]; ok {
-				why = "could not list its worktrees: " + err
-			}
-			if c.gf.damage != "" {
-				why = c.gf.damage
-			}
-			emit(unconfirmedWorktree(c.wt.Path, repo, c.gf.admin, why))
-		}
+		c.finish(emit)
 	}
 	if opts.Sizes != nil && ctx.Err() == nil {
 		newWalker(ctx, opts.Sizes, nil, nil).measure(opts.Sizes.unmeasured())
@@ -147,63 +78,184 @@ func Scan(ctx context.Context, git gitx.Runner, opts Options, emit func(lopper.W
 	return err
 }
 
-// ErrNotFound is returned by Find and Lookup when path holds no linked
-// worktree. A main worktree, a submodule or a plain directory never is one.
+// ErrNotFound is returned by Probe when path holds no linked worktree and by
+// LookupGone when repo lists no gone linked worktree at path. A main worktree,
+// a submodule or a plain directory never is one.
 var ErrNotFound = errors.New("not a linked worktree")
 
-// Find returns the linked worktree at path as a Scan of opts.Roots reports
-// it, whatever its state. The roots must reach path. If its directory is
-// gone, only a walk that meets its repository finds it.
-func Find(ctx context.Context, git gitx.Runner, opts Options, path string) (lopper.Worktree, error) {
-	want := realPath(path)
-	var (
-		mu    sync.Mutex
-		wt    lopper.Worktree
-		found bool
-	)
-	err := Scan(ctx, git, opts, func(w lopper.Worktree) {
-		if realPath(w.Path) == want {
-			mu.Lock()
-			defer mu.Unlock()
-			wt, found = w, true
-		}
-	})
-	if err != nil {
+// Probe inspects only path, its .git file and the repository it names,
+// returning the linked worktree at path with the same classification rules as
+// Scan. It never walks path or discovers other repositories.
+func Probe(ctx context.Context, git gitx.Runner, path string) (lopper.Worktree, error) {
+	if err := ctx.Err(); err != nil {
 		return lopper.Worktree{}, err
 	}
-	if !found {
+	if !filepath.IsAbs(path) {
 		return lopper.Worktree{}, ErrNotFound
 	}
-	return wt, nil
+	dotGit := filepath.Join(path, ".git")
+	info, err := os.Lstat(dotGit)
+	if err != nil || !info.Mode().IsRegular() {
+		return lopper.Worktree{}, ErrNotFound
+	}
+	gf, ok := readGitFile(dotGit)
+	if !ok || gf.admin == gf.commonDir {
+		return lopper.Worktree{}, ErrNotFound
+	}
+	c := newClassifier()
+	c.recordLinked(path, gf)
+	want := realPath(path)
+	var result lopper.Worktree
+	collect := func(wt lopper.Worktree) {
+		if realPath(wt.Path) == want {
+			result = wt
+		}
+	}
+	if !gf.repoGone {
+		only := []string{want}
+		if gf.movedFrom != "" {
+			only = append(only, realPath(gf.movedFrom))
+		}
+		c.list(ctx, git, gf.commonDir, collect, only...)
+	}
+	if err := ctx.Err(); err != nil {
+		return lopper.Worktree{}, err
+	}
+	c.finish(collect)
+	if result.Path == "" || result.State == lopper.StateGone {
+		return lopper.Worktree{}, ErrNotFound
+	}
+	return result, nil
 }
 
-// Lookup returns the linked worktree at path as the repository at repo, a
-// lopper.Repo path, lists it now, with the state Scan would give it. Unlike
-// Find, it needs no walk, so it can look up a worktree whose directory is
-// gone.
-func Lookup(ctx context.Context, git gitx.Runner, repo, path string) (lopper.Worktree, error) {
-	gitDir := repo
+// LookupGone checks the original repository's record for a gone linked worktree
+// at path, never a new checkout there.
+func LookupGone(ctx context.Context, git gitx.Runner, repo, path string) (lopper.Worktree, error) {
+	if err := ctx.Err(); err != nil {
+		return lopper.Worktree{}, err
+	}
+	if !filepath.IsAbs(repo) || !filepath.IsAbs(path) {
+		return lopper.Worktree{}, ErrNotFound
+	}
 	if !isGitDir(repo) {
-		gitDir = filepath.Join(repo, ".git")
+		repo = filepath.Join(repo, ".git")
 	}
 	want := realPath(path)
-	var (
-		wt    lopper.Worktree
-		found bool
-	)
-	_, err := listRepo(ctx, git, gitDir, func(w lopper.Worktree) {
-		if realPath(w.Path) == want {
-			wt, found = w, true
+	var result lopper.Worktree
+	_, err := listRepo(ctx, git, repo, func(wt lopper.Worktree) {
+		if wt.State == lopper.StateGone && realPath(wt.Path) == want && isGone(wt.Path) {
+			result = wt
 		}
 	})
 	if err != nil {
 		return lopper.Worktree{}, err
 	}
-	if !found {
+	if result.Path == "" {
 		return lopper.Worktree{}, ErrNotFound
 	}
-	present(&wt)
-	return wt, nil
+	return result, nil
+}
+
+type classifier struct {
+	mu         sync.Mutex
+	listed     map[string]bool
+	missing    map[string]lopper.Worktree
+	orphans    map[string]linkedDir
+	candidates map[string]linkedDir
+	listErrs   map[string]string
+	repos      map[string]lopper.Repo
+}
+
+type linkedDir struct {
+	dir string
+	gf  gitFile
+}
+
+func newClassifier() *classifier {
+	return &classifier{
+		listed:     map[string]bool{},
+		missing:    map[string]lopper.Worktree{},
+		orphans:    map[string]linkedDir{},
+		candidates: map[string]linkedDir{},
+		listErrs:   map[string]string{},
+		repos:      map[string]lopper.Repo{},
+	}
+}
+
+func (c *classifier) recordLinked(dir string, gf gitFile) {
+	dir = filepath.Clean(dir)
+	key := realPath(dir)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if gf.orphaned {
+		c.orphans[key] = linkedDir{dir: dir, gf: gf}
+		return
+	}
+	c.candidates[key] = linkedDir{dir: dir, gf: gf}
+}
+
+func (c *classifier) list(ctx context.Context, git gitx.Runner, gitDir string, emit func(lopper.Worktree), only ...string) {
+	repo, err := listRepo(ctx, git, gitDir, func(wt lopper.Worktree) {
+		if len(only) != 0 && !slices.Contains(only, realPath(wt.Path)) {
+			return
+		}
+		if !present(&wt) {
+			c.mu.Lock()
+			c.missing[recordKey(gitDir, wt.Path)] = wt
+			c.mu.Unlock()
+			return
+		}
+		c.mu.Lock()
+		c.listed[realPath(wt.Path)] = true
+		c.mu.Unlock()
+		emit(wt)
+	})
+	c.mu.Lock()
+	if err != nil {
+		c.listErrs[realPath(gitDir)] = firstLine(err.Error())
+	} else if repo.Path != "" {
+		c.repos[realPath(gitDir)] = repo
+	}
+	c.mu.Unlock()
+}
+
+func (c *classifier) finish(emit func(lopper.Worktree)) {
+	for _, key := range slices.Sorted(maps.Keys(c.orphans)) {
+		if c.listed[key] {
+			continue
+		}
+		o := c.orphans[key]
+		if o.gf.movedFrom != "" {
+			from := recordKey(o.gf.commonDir, o.gf.movedFrom)
+			if stale, ok := c.missing[from]; ok {
+				delete(c.missing, from)
+				emit(movedWorktree(stale, o.dir))
+				continue
+			}
+		}
+		emit(orphanWorktree(o.dir, o.gf.commonDir))
+	}
+	for _, key := range slices.Sorted(maps.Keys(c.missing)) {
+		emit(c.missing[key])
+	}
+	for _, key := range slices.Sorted(maps.Keys(c.candidates)) {
+		if c.listed[key] {
+			continue
+		}
+		cand := c.candidates[key]
+		repo, ok := c.repos[realPath(cand.gf.commonDir)]
+		if !ok {
+			repo = lopper.Repo{Path: repoPath(cand.gf.commonDir)}
+		}
+		why := "its repository does not list it"
+		if err, ok := c.listErrs[realPath(cand.gf.commonDir)]; ok {
+			why = "could not list its worktrees: " + err
+		}
+		if cand.gf.damage != "" {
+			why = cand.gf.damage
+		}
+		emit(unconfirmedWorktree(cand.dir, repo, cand.gf.admin, why))
+	}
 }
 
 // present reports whether a listed worktree is still on disk, and marks it
@@ -224,11 +276,6 @@ func present(wt *lopper.Worktree) bool {
 func firstLine(s string) string {
 	line, _, _ := strings.Cut(s, "\n")
 	return line
-}
-
-type orphan struct {
-	wt lopper.Worktree
-	gf gitFile
 }
 
 func recordKey(gitDir, path string) string {
